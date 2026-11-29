@@ -81,4 +81,22 @@ describe('the dunes', () => {
     for (let i = 0; i < 2000; i++) if (duneSample(300 + i * 0.37, 260 - i * 0.21).crest > 0.5) crests++;
     expect(crests).toBeGreaterThan(5);
   });
+
+  it('have no step where the playa ends: the ground continuous out of it, every way, at every sampling', () => {
+    // (a fixed smooth-max width once left 30 cm at its edge, drawn as a dashed line round the spawn)
+    let worst = 0;
+    for (let a = 0; a < 6.283; a += 0.13) {
+      const dx = Math.sin(a), dz = -Math.cos(a);
+      for (const lod of [0.05, 0.25, 1]) {
+        let prev = duneSample(dx * 40, dz * 40, lod).h;
+        for (let r = 40.05; r < 220; r += 0.05) {
+          const h = duneSample(dx * r, dz * r, lod).h;
+          worst = Math.max(worst, Math.abs(h - prev));
+          prev = h;
+        }
+      }
+    }
+    // (5 cm along: a slope of 1 at most; the slip faces stand at 0.6)
+    expect(worst).toBeLessThan(0.05);
+  });
 });

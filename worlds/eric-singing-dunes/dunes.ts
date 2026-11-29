@@ -73,7 +73,9 @@ export function duneSample(x: number, z: number, lod = LOD_NEAR): DuneSample {
   if (supply > 0) {
     const d1 = transverseDunes(x, z, DUNES1, supply, lod);
     const d2 = transverseDunes(x, z, DUNES2, supply, lod);
-    h = smax(d1[0], d2[0], 1.2);
+    // (the two fields' blend as wide as there's sand: smax adds k/4 where they're equal, so a fixed k left a 30 cm
+    // step at the playa's edge, where the supply reaches 0 and this is skipped)
+    h = smax(d1[0], d2[0], 1.2 * supply);
     crest = Math.max(d1[1], d2[1] * 0.6);
   }
   const supplyD = smoothstep(60, 620, r);

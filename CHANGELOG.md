@@ -2,6 +2,17 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## The Singing Dunes: no dashed line round the playa (2026-11-29)
+
+### Fixed
+
+- **A dashed dark line ran across the sand** round the spawn, a pixel thick, about 30 m to 120 m away depending on how high you were (`worlds/eric-singing-dunes/dunes.ts`, `shaders/dunes.wgsl`). It was a real 30 cm step in the ground at the playa's edge: the two dune fields are joined with a smooth max of fixed width 1.2 m, which adds a quarter of its width where both are zero, so the ground sat 30 cm up just outside the playa and dropped to 0 where the sand ran out. The width now shrinks with the sand supply. A test walks out of the playa every way and fails on any step.
+- **The ruins' sun shadow is only looked up inside its box's depth too** (`shaders/lighting.wgsl`): ground beyond its far plane was compared against the map's cleared depth.
+
+### Design & engineering decisions
+
+- **Found by elimination, not guessed:** tinting each terrain ring and turning off the marks, the bent sand, the self-shadow and the glints in turn ruled each out; drawing the lighting from the dunes' large-scale slope alone still showed the line, and a scan of the CPU twin found the step. The playa's edge happens to circle the spawn, so the line looked like something fixed at a distance from the camera.
+
 ## Warp routing — adapt to new rooms anywhere in the circuit — Unreleased (2026-11-29)
 
 ### Fixed

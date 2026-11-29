@@ -84,7 +84,8 @@ fn duneSample(p: vec2f, lod: f32) -> vec4f {
   if (supply > 0.0) {
     let d1 = transverseDunes(p, DUNES1, supply, lod);
     let d2 = transverseDunes(p, DUNES2, supply, lod);
-    h = smax(d1.x, d2.x, 1.2);
+    // (the blend as wide as there's sand: a fixed k left a 30 cm step at the playa's edge; dunes.ts says more)
+    h = smax(d1.x, d2.x, 1.2 * supply);
     crest = max(d1.y, d2.y * 0.6);
   }
   let supplyD = sstep(60.0, 620.0, r);

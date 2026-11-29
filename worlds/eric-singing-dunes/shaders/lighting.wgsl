@@ -70,7 +70,9 @@ fn ruinShadowAt(p: vec3f, n: vec3f) -> f32 {
   let c = G.ruinVP * vec4f(p + n * 0.04 + G.sunDir.xyz * 0.03, 1.0);
   let ndc = c.xyz / c.w;
   let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+  // (outside the sun's box over the ruins, its depth too: past its far plane the compare flickers, a dashed line
+  // across the dunes where they cross it)
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || ndc.z <= 0.0 || ndc.z >= 1.0) { return 1.0; }
   let cmp = ndc.z * 1.0004 + 1e-5;
   let texel = 1.0 / vec2f(textureDimensions(ruinShadow));
   var s = 0.0;
@@ -87,7 +89,7 @@ fn ruinShadow1(p: vec3f) -> f32 {
   let c = G.ruinVP * vec4f(p, 1.0);
   let ndc = c.xyz / c.w;
   let uv = ndc.xy * vec2f(0.5, -0.5) + 0.5;
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || ndc.z <= 0.0 || ndc.z >= 1.0) { return 1.0; }
   return textureSampleCompareLevel(ruinShadow, samp_shadow, uv, ndc.z * 1.0004 + 1e-5);
 }
 
