@@ -800,6 +800,18 @@ export class PortalPreviews {
   syncPinnedForRoom(room: RoomInstance, heading: Heading = 1, startup = false): Promise<void> {
     this.finishTrip();
     this.activeRoom = room;
+    if (room.routeGatesDisabled && room.portals.length === 0) {
+      this.windowIds = new Set();
+      this.queue = [];
+      for (const dest of this.destinations.values()) {
+        if (dest.pinned) {
+          dest.pinned = false;
+          dest.urgent = false;
+          dest.lastSeen = this.lastElapsed;
+        }
+      }
+      return Promise.resolve();
+    }
     const center = room.module.manifest.id;
     const window = this.nearbyRooms(center, heading);
     // Include static side links: warp junctions must warm every reachable doorway.
@@ -989,6 +1001,7 @@ export class PortalPreviews {
    */
   async refreshSnapshots(activeRoom: RoomInstance): Promise<void> {
     this.activeRoom = activeRoom;
+    if (activeRoom.routeGatesDisabled && activeRoom.portals.length === 0) return;
     this.applySnapshotsToMounted();
     for (const room of this.mountedRooms()) {
       for (const spawnId of this.snapshotSpawnIds(room)) this.captureSnapshot(room, spawnId);

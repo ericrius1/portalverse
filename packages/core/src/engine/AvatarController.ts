@@ -114,6 +114,8 @@ const GROUND_SNAP = 0.3;
 /** The player's size against a room's walls and columns (RoomCollider). */
 const AVATAR_RADIUS = 0.35;
 const AVATAR_HEIGHT = 1.8;
+/** Clearance around a 3rd-person chase camera when clipped against a room's collider. */
+const CAMERA_COLLIDE_RADIUS = 0.24;
 /** How far from a room's middle a player can wander unless the room says otherwise. */
 const DEFAULT_WALK_BOUNDS: WalkBounds = { minX: -95, maxX: 95, minZ: -95, maxZ: 95 };
 const JUMP_HOLD_FROM = 0.06;
@@ -592,12 +594,19 @@ export class AvatarController {
       this.camera.lookAt(lookX, lookY, lookZ);
     } else {
       const camDist = this.isFlying ? 7.2 : 5.6;
-      const camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
-      const camY = Math.max(
+      let camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camY = Math.max(
         this.sampleSurfaceHeight(this.position.x, this.position.z) + 0.65,
         eyeY - Math.sin(this.pitch) * camDist + 1.15,
       );
-      const camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      if (this.collider?.clipCamera) {
+        [camX, camY, camZ] = this.collider.clipCamera(
+          [this.position.x, eyeY, this.position.z],
+          [camX, camY, camZ],
+          CAMERA_COLLIDE_RADIUS,
+        );
+      }
       this.camera.position.set(camX, camY, camZ);
       const lookAhead = this.isFlying ? 12 : 4;
       this.camera.lookAt(
@@ -1156,14 +1165,29 @@ export class AvatarController {
       this.camera.lookAt(lookX, lookY, lookZ);
     } else {
       const camDist = this.isFlying ? 7.2 : 5.6;
-      const camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
-      const camY = Math.max(
+      let camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camY = Math.max(
         this.sampleSurfaceHeight(this.position.x, this.position.z) + 0.65,
         eyeY - Math.sin(this.pitch) * camDist + 1.15,
       );
-      const camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      if (this.collider?.clipCamera) {
+        [camX, camY, camZ] = this.collider.clipCamera(
+          [this.position.x, eyeY, this.position.z],
+          [camX, camY, camZ],
+          CAMERA_COLLIDE_RADIUS,
+        );
+      }
       this.desiredCamPos.set(camX, camY, camZ);
       this.camera.position.lerp(this.desiredCamPos, 1 - Math.exp(-12 * clampedDt));
+      if (this.collider?.clipCamera) {
+        const [cx, cy, cz] = this.collider.clipCamera(
+          [this.position.x, eyeY, this.position.z],
+          [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+          CAMERA_COLLIDE_RADIUS,
+        );
+        this.camera.position.set(cx, cy, cz);
+      }
       const lookAhead = this.isFlying ? 12 : 4;
       this.chaseLookTarget.set(
         this.position.x - Math.sin(this.yaw) * lookAhead,

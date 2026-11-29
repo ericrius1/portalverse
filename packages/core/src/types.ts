@@ -365,6 +365,8 @@ export interface PlatformCollider {
  */
 export interface RoomCollider {
   move: (from: Readonly<Vec3Tuple>, to: Readonly<Vec3Tuple>, radius: number, height: number) => [number, number];
+  /** Optional 3D camera collision: pull a 3rd-person chase camera in along the boom `from -> to`. */
+  clipCamera?: (from: Readonly<Vec3Tuple>, to: Readonly<Vec3Tuple>, radius: number) => Vec3Tuple;
 }
 
 /** How far a player can wander across a room's floor (metres, room coordinates). */
@@ -492,6 +494,8 @@ export interface WorldContext {
   registerCustomPortal: (handle: PortalVisualHandle) => void;
   /** Replace the default ring visual/placement for the engine's 'entrance' or 'exit' route gate. */
   customizeRouteGate?: (end: 'entrance' | 'exit', build: (gate: PortalDefinition) => PortalVisualHandle) => void;
+  /** Opt out of mounting the automatic 'entrance' and 'exit' route portals and preloading neighbors. */
+  disableRouteGates?: () => void;
   /** Grow other doorways when this room becomes active; the arrival doorway stays open. */
   setPortalReveal?: (settings: { initialScale: number; duration: number }) => void;
   /**

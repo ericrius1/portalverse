@@ -25,6 +25,8 @@ export class RoomInstance {
   collider: RoomCollider | null = null;
   /** How far the player can wander; null keeps the engine's default. */
   walkBounds: WalkBounds | null = null;
+  /** True when the room opted out of automatic entrance/exit route portals. */
+  routeGatesDisabled = false;
   private active = false;
   private player: PlayerView | null = null;
   private enter: (portal: PortalDefinition) => void = noEntry;
@@ -89,6 +91,7 @@ export class RoomInstance {
         addPortal: portal => registerCustom(createArchwayPortal(portal, { passage: true })),
         registerCustomPortal: registerCustom,
         customizeRouteGate: (end, build) => { routeGateBuilders.set(end, build); },
+        disableRouteGates: () => { room.routeGatesDisabled = true; },
         setPortalReveal: settings => { room.portalReveal = { ...settings }; },
         addPlatform: bounds => room.platforms.push(bounds),
         setTerrainHeight: fn => { room.terrainHeight = fn; },
@@ -103,24 +106,26 @@ export class RoomInstance {
         onDispose: fn => room.cleanups.push(fn),
       });
       for (const link of links) register(createArchwayPortal(link, { passage: true }));
-      for (const gate of routeGates(module.manifest.id, sessionCatalog.worlds)) {
-        const end = gate.id as 'entrance' | 'exit';
-        const custom = routeGateBuilders.get(end);
-        if (custom) {
-          const handle = custom(gate);
-          handle.aperture.userData.portalId = gate.id;
-          handle.aperture.userData.routeGate = true;
-          if (handle.aperture.userData.oneWay === undefined) handle.aperture.userData.oneWay = true;
-          if (handle.useFullOrientation) handle.aperture.userData.useFullOrientation = true;
-          if (handle.arrivalSpawn) room.routeGateSpawns.set(end, handle.arrivalSpawn);
-          // Safe teleport landings can sit metres away from a custom doorway.
-          // Continuous crossings/previews must align with the actual doorway.
-          room.routeGateAnchors.set(end, handle.useFullOrientation && handle.arrivalSpawn
-            ? handle.arrivalSpawn
-            : { position: [...handle.portal.position], yaw: (handle.portal.yaw ?? 0) + Math.PI, pitch: 0 });
-          register(handle);
-        } else {
-          register(createArchwayPortal(gate, { passage: true, routeGate: true }));
+      if (!room.routeGatesDisabled) {
+        for (const gate of routeGates(module.manifest.id, sessionCatalog.worlds)) {
+          const end = gate.id as 'entrance' | 'exit';
+          const custom = routeGateBuilders.get(end);
+          if (custom) {
+            const handle = custom(gate);
+            handle.aperture.userData.portalId = gate.id;
+            handle.aperture.userData.routeGate = true;
+            if (handle.aperture.userData.oneWay === undefined) handle.aperture.userData.oneWay = true;
+            if (handle.useFullOrientation) handle.aperture.userData.useFullOrientation = true;
+            if (handle.arrivalSpawn) room.routeGateSpawns.set(end, handle.arrivalSpawn);
+            // Safe teleport landings can sit metres away from a custom doorway.
+            // Continuous crossings/previews must align with the actual doorway.
+            room.routeGateAnchors.set(end, handle.useFullOrientation && handle.arrivalSpawn
+              ? handle.arrivalSpawn
+              : { position: [...handle.portal.position], yaw: (handle.portal.yaw ?? 0) + Math.PI, pitch: 0 });
+            register(handle);
+          } else {
+            register(createArchwayPortal(gate, { passage: true, routeGate: true }));
+          }
         }
       }
       if (room.portalReveal) for (const portal of room.portals) portal.setRevealScale?.(room.portalReveal.initialScale);

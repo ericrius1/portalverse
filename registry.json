@@ -548,6 +548,22 @@
           "yaw": 0
         }
       }
+    },
+    {
+      "id": "jp-night-train",
+      "name": "The Lamplight Limited",
+      "owner": "jpwhitaker",
+      "author": "JP (jpwhitaker), designed by Claude",
+      "description": "A steam-age luxury express on a night run: three open saloon cars of claret velvet benches, mahogany and brass, and the trackside arc lamps sweeping their light through the carriage haze as they pass.",
+      "accentColor": "#e0b15c",
+      "kind": "local",
+      "allowFlight": false,
+      "spawns": {
+        "default": {
+          "position": [0, 0, 35.75],
+          "yaw": 0
+        }
+      }
     }
   ]
 }

@@ -92,6 +92,24 @@ describe('room-directed camera turns', () => {
     run(10);
     expect(avatar.yaw).toBe(manualHeading);
   });
+
+  it('pulls the third-person chase camera inside a room collider when clipCamera is provided', () => {
+    const { avatar, camera, run } = setup();
+    avatar.setWorldCollision([], null, -100, {
+      move: (_from, to) => [to[0], to[2]],
+      clipCamera: (_from, to, r) => [
+        Math.max(-1.9 + r, Math.min(1.9 - r, to[0])),
+        Math.min(3.0 - r, to[1]),
+        to[2],
+      ],
+    });
+    avatar.setFirstPerson(false);
+    avatar.yaw = Math.PI / 2; // look sideways so chase camera wants x = +5.6
+    avatar.snapCameraToTarget();
+    expect(camera.position.x).toBeLessThanOrEqual(1.9 - 0.24 + 1e-6);
+    run(30);
+    expect(camera.position.x).toBeLessThanOrEqual(1.9 - 0.24 + 1e-6);
+  });
 });
 
 describe.each(['classic', 'platformer'] as const)('one-way landing in %s', mode => {

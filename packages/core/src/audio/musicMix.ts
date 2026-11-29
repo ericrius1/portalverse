@@ -81,6 +81,8 @@ export const ROOM_VIBES: Record<string, Vibe> = {
   'eric-resonance-hall': {},
   // (the wind is the dunes' music: only a warm bed under it, quiet, for when the music's on)
   'eric-singing-dunes': { 'golden-bed': 0.4, 'shimmer-bells': 0.2 },
+  // (a night train: a warm lo-fi bed and a soft beat like the rails, the bells for the lamps going by)
+  'jp-night-train': { 'lofi-bed': 0.85, 'golden-bed': 0.35, 'soft-beat': 0.45, 'shimmer-bells': 0.25 },
   '__cosmic-meta__': { 'shimmer-bells': 0.9, 'holo-bed': 0.55, 'golden-bed': 0.25 },
 };
 export const DEFAULT_VIBE: Vibe = { 'holo-bed': 0.6, 'shimmer-bells': 0.4, 'golden-bed': 0.3 };
