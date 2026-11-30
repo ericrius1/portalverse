@@ -69,6 +69,7 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
+  '.mp3': 'audio/mpeg',
   '.hdr': 'application/octet-stream',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -106,9 +107,26 @@ function serveFile(res: ServerResponse, filePath: string, method: string, cacheC
   const acceptEncoding = String(res.req.headers['accept-encoding'] ?? '');
   const encoding = copies.find((e) => accepts(acceptEncoding, e.name));
   const sentPath = encoding ? filePath + encoding.suffix : filePath;
-  res.writeHead(200, {
+  const size = statSync(sentPath).size;
+  // Media clients can probe the first bytes before fetching or seeking in an MP3.
+  const isAudio = contentType === 'audio/mpeg';
+  const match = isAudio && method === 'GET' && /^bytes=(\d*)-(\d*)$/.exec(res.req.headers.range ?? '');
+  let range: { start: number; end: number } | undefined;
+  if (match && (match[1] || match[2])) {
+    const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+    if (start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      res.end();
+      return;
+    }
+    range = { start, end };
+  }
+  res.writeHead(range ? 206 : 200, {
     'Content-Type': contentType,
-    'Content-Length': statSync(sentPath).size,
+    'Content-Length': range ? range.end - range.start + 1 : size,
+    ...(isAudio ? { 'Accept-Ranges': 'bytes' } : {}),
+    ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${size}` } : {}),
     'Cache-Control': cacheControl,
     ...(copies.length ? { Vary: 'Accept-Encoding' } : {}),
     ...(encoding ? { 'Content-Encoding': encoding.name } : {}),
@@ -117,7 +135,7 @@ function serveFile(res: ServerResponse, filePath: string, method: string, cacheC
     res.end();
     return;
   }
-  createReadStream(sentPath).pipe(res);
+  createReadStream(sentPath, range).pipe(res);
 }
 
 function tryServeStatic(staticRoot: string, pathname: string, method: string, res: ServerResponse): boolean {

@@ -1,5 +1,5 @@
 /**
- * Night sky for The Lamplight Limited (`jp-night-train`):
+ * Night sky for night-train (`jp-night-train`):
  *
  * Adopts the warp room's pixel-sharp Gaussian cube-sphere starfield, Mitchell Charity blackbody star tints,
  * subtle Milky Way home band + dust rift, and faint distant galaxies (from `packages/core/src/rooms/warpVariants/claude/deepSky.ts`,
@@ -97,6 +97,7 @@ export interface NightSkyUniforms {
   moonSky: N;
   /** Atmospheric horizon mist amount in [0, 1] (shared with terrain & distant trees). */
   terrainMist: N;
+  horizonGlow: N;
   /** Shared 4096×256 silhouette DataTexture whose Alpha channel holds the 360° distant ridge treeline. */
   forestTex: THREE.DataTexture;
 }
@@ -105,7 +106,7 @@ export interface NightSkyUniforms {
  * Build the night train's sky colorNode: warp-room pinpoint starfield + faint Milky Way band + far galaxies
  * (no spinning hero galaxy), plus full moon, moonlit horizon mist, and a forested distant valley ridge.
  */
-export function createNightTrainSkyColor({ skyHeading, moonSky, terrainMist, forestTex }: NightSkyUniforms): N {
+export function createNightTrainSkyColor({ skyHeading, moonSky, terrainMist, horizonGlow, forestTex }: NightSkyUniforms): N {
   // Tilt the faint Milky Way home band cleanly across the upper night sky
   const pole = new THREE.Vector3(0.58, 0.36, -0.73).normalize();
   const poleNode = vec3(pole.x, pole.y, pole.z);
@@ -132,9 +133,9 @@ export function createNightTrainSkyColor({ skyHeading, moonSky, terrainMist, for
 
     // Subtle moonlit atmospheric horizon airglow & unified mist (gives crisp silhouette contrast behind the forested ridge)
     const fogCol = vec3(0.0035, 0.0060, 0.0135).mul(float(0.15).add(terrainMist.mul(1.85))).toVar();
-    const horizAirglow = vec3(0.0095, 0.0155, 0.0320).mul(float(0.45).add(terrainMist.mul(1.15)));
-    const horizFade = exp(max(dir.y, 0.0).mul(-6.8));
-    const skyBase = space.add(milkyWay).add(horizAirglow.mul(horizFade)).toVar();
+    // The horizon tint fades out completely at 30° elevation.
+    const horizFade = float(1).sub(smoothstep(0, 0.5, dir.y)).pow(2);
+    const skyBase = space.add(milkyWay).add(horizonGlow.mul(horizFade)).toVar();
 
     // Crisp warp-room starfield (softly extinguished right near the horizon mist & right beside the full moon)
     const md = dot(dir, moonSky).toVar();

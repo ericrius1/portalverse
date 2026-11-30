@@ -34,7 +34,7 @@ const RELAY: ChaseProgram = {
 };
 ```
 
-`BEAT` uses the soundtrack's nominal 88 BPM. This sets the chase tempo; randomized tower offsets are independent of audio playback, so the cues are not beat-synchronized to the playing track.
+`BEAT` sets the lighting chase tempo to 88 BPM. Each tower starts at its own seeded offset.
 
 ### Attributes (`ChaseLook`)
 

@@ -1,5 +1,5 @@
 /**
- * THE LAMPLIGHT LIMITED (`jp-night-train`), designed by Claude for JP.
+ * night-train (`jp-night-train`), designed by Claude for JP.
  *
  * A steam-age luxury express on a moonlit night run: three open saloon cars, VESPER, AURORA and SELENE, coupled by
  * articulated leather gangways, with an observation platform at each end. Each car is an open saloon (no compartments):
@@ -16,7 +16,7 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraProjectionMatrixInverse, clamp, cos, dot, float, floor, instancedBufferAttribute, interleavedGradientNoise,
-  length, mix, modelWorldMatrixInverse, normalLocal, normalize, positionLocal, positionWorld, pow, sampler,
+  length, mix, modelWorldMatrixInverse, normalLocal, normalWorld, normalize, positionLocal, positionWorld, pow, sampler,
   screenCoordinate, screenUV, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4, viewportDepthTexture,
   viewportUV,
 } from 'three/tsl';
@@ -26,7 +26,7 @@ import {
   bayCentre, carLocal, moonWindowVis, nearestBay, trainCollider,
 } from './layout';
 import {
-  LIGHTS, MAT, groundFn, haloFlickerFn, shadeEmitFn, surfaceFn, volumeFn, type MatName, type NodeCall,
+  LIGHTS, MAT, bookLightFn, groundFn, haloFlickerFn, shadeEmitFn, surfaceFn, volumeFn, type MatName, type NodeCall,
 } from './shaders';
 import { geometryOf, trainKit, type PartName, type TrainParts } from './geometry';
 import { evaluateTrainMotion, railBumpAt } from './motion';
@@ -124,6 +124,11 @@ export default defineRoom('jp-night-train', {
     const treeRange = uniform(ctrl.treeRange);
     const terrainMist = uniform(ctrl.terrainMist);
     const terrainOpt = uniform(new THREE.Vector4(ctrl.terrainLight, ctrl.terrainMist, (0.15 + 0.85 * (1 - ctrl.dimness)) * ctrl.terrainLight, 0));
+    const horizonGlow = uniform(new THREE.Color());
+    function setHorizon({ horizonHue, horizonBrightness, horizonSaturation }: Readonly<TrainControlsState>) {
+      horizonGlow.value.setHSL(horizonHue / 360, horizonSaturation, 0.48, THREE.SRGBColorSpace).multiplyScalar(0.28 * horizonBrightness);
+    }
+    setHorizon(ctrl);
     const skyHeading = uniform(0);
     const moonSkyUniform = uniform(new THREE.Vector3(initMoonSky[0], initMoonSky[1], initMoonSky[2]));
     const groundMoon = uniform(new THREE.Vector4(-0.8, 0.43, -0.4, initMoonSurf));
@@ -203,6 +208,7 @@ export default defineRoom('jp-night-train', {
       treeMode.value = TREE_STYLE_CODE[next.treeStyle];
       treeRange.value = next.treeRange;
       terrainMist.value = next.terrainMist;
+      setHorizon(next);
       const baseWarm = 1 - next.dimness;
       terrainOpt.value.set(next.terrainLight, next.terrainMist, (0.15 + 0.85 * baseWarm) * next.terrainLight, 0);
       currentMoonSky = moonSkyForElevation(next.moonHeightDeg);
@@ -398,7 +404,7 @@ export default defineRoom('jp-night-train', {
     const skyMat = own(new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthTest: true, depthWrite: false }));
     skyMat.positionNode = positionLocal.add(cameraPosition);
     skyMat.colorNode = vec4(
-      createNightTrainSkyColor({ skyHeading, moonSky: moonSkyUniform, terrainMist, forestTex }),
+      createNightTrainSkyColor({ skyHeading, moonSky: moonSkyUniform, terrainMist, horizonGlow, forestTex }),
       1,
     );
     const sky = new THREE.Mesh(own(new THREE.SphereGeometry(420, 32, 16)), skyMat);
@@ -672,7 +678,20 @@ export default defineRoom('jp-night-train', {
       });
     }
 
-    mountWindowSeats(ctx, carGroups, () => ctrl.cameraView === 'inside');
+    const middleCarInverse = uniform(new THREE.Matrix4()).onRenderUpdate((_, self) =>
+      self.value.copy(carGroups[1].matrixWorld).invert());
+    const middleMoon = uniform(carMoonVecs[1]);
+    const bookPosition = middleCarInverse.mul(vec4(positionWorld, 1)).xyz;
+    mountWindowSeats(ctx, carGroups, () => ctrl.cameraView === 'inside', (albedo, foil) => {
+      const material = new THREE.MeshBasicNodeMaterial();
+      material.colorNode = call(bookLightFn)({
+        p: bookPosition, n: normalize(middleCarInverse.mul(vec4(normalWorld, 0)).xyz),
+        v: normalize(middleCarInverse.mul(vec4(cameraPosition.sub(positionWorld), 0)).xyz),
+        alb: albedo, foil, moon: middleMoon, misc, warmCol, travelLayers,
+        layerX: forestLayerX, forestTex: forestTexNode, forestSmp: forestSmpNode,
+      });
+      return material;
+    });
 
     ctx.onActivate(() => {
       if (!TRAIN_TUNING_ENABLED) return;

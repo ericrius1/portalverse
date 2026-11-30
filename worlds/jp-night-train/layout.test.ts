@@ -333,9 +333,9 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
     expect(Math.hypot(...lowMoon)).toBeCloseTo(1, 6);
     expect(highMoon[1]).toBeGreaterThan(lowMoon[1] * 3);
 
-    expect(DEFAULT_TRAIN_CONTROLS).toMatchObject({
+    expect(DEFAULT_TRAIN_CONTROLS).toEqual({
       colorTempK: 3500,
-      dimness: 0.83,
+      dimness: 0.5,
       flickerMin: 0.5,
       flickerMax: 1,
       treeDensity: 0.55,
@@ -345,6 +345,11 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
       moonBeamBrightness: 0.4,
       terrainLight: 0.25,
       terrainMist: 0.36,
+      horizonBrightness: 1.18,
+      horizonHue: 217,
+      horizonSaturation: 0.12,
+      spineReliefMm: 2,
+      grainSize: 0.48,
       treeStyle: 'billboarded',
       cameraView: 'inside',
     });

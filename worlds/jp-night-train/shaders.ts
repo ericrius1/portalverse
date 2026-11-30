@@ -1,5 +1,5 @@
 /**
- * The Lamplight Limited's light, in WGSL, wired into Three.js node materials with `wgslFn`.
+ * night-train's light, in WGSL, wired into Three.js node materials with `wgslFn`.
  *
  *   nt_moonWindowVis       how much directional moonlight reaches a point inside the cars through both faces of the
  *                          side wall (the 14 cm reveal naturally narrows & clips beams as the train curves)
@@ -525,6 +525,12 @@ fn nt_surface(p: vec3f, nIn: vec3f, cam: vec3f, q: vec3f, matId: f32, moon: vec4
   return nt_lit(p, n, v, alb, spec, gloss, moon, misc, warmCol, travelLayers, layerX, forestTex, forestSmp) + emit;
 }
 `;
+// Textured props use the same lighting function as the carriage mesh.
+export const bookLightFn = wgslFn(`
+fn nt_bookLight(p: vec3f, n: vec3f, v: vec3f, alb: vec3f, foil: f32, moon: vec4f, misc: vec4f, warmCol: vec3f, travelLayers: vec4f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
+  return nt_lit(p, n, v, alb, mix(vec3f(0.025), vec3f(0.95, 0.73, 0.32), foil), mix(28.0, 85.0, foil), moon, misc, warmCol, travelLayers, layerX, forestTex, forestSmp);
+}
+`, [helpers]);
 export const surfaceFn = wgslFn(SURFACE, [helpers]);
 
 /**

@@ -1,4 +1,4 @@
-# The Lamplight Limited (`jp-night-train`) — Deep Performance Review
+# night-train (`jp-night-train`) — Deep Performance Review
 
 - **Date:** 2026-11-29
 - **Branch:** `jp/night-train`

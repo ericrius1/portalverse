@@ -1,5 +1,5 @@
 /**
- * Live atmosphere & lighting controls for The Lamplight Limited (`jp-night-train`).
+ * Live atmosphere & lighting controls for night-train (`jp-night-train`).
  *
  * All sliders drive uniforms directly (zero shader recompilation); `treeDensity` coalesces silhouette canvas
  * repaints on requestAnimationFrame so dragging stays smooth. Settings persist in localStorage and include
@@ -46,6 +46,11 @@ export interface TrainControlsState {
   terrainLight: number;
   /** Unified atmospheric horizon mist amount in [0, 1] shared across terrain, trees, and ridge. */
   terrainMist: number;
+  horizonBrightness: number;
+  horizonHue: number;
+  horizonSaturation: number;
+  spineReliefMm: number;
+  grainSize: number;
   /** Silhouette geometry mode for outside trees: flat plane, top-down `+` cross, or camera-facing billboard. */
   treeStyle: TreeStyle;
   /** Active camera vantage: normal player inside train, exterior orbit chase, or low trackside ahead. */
@@ -54,7 +59,7 @@ export interface TrainControlsState {
 
 export const DEFAULT_TRAIN_CONTROLS: Readonly<TrainControlsState> = {
   colorTempK: 3500,
-  dimness: 0.83,
+  dimness: 0.5,
   flickerMin: 0.5,
   flickerMax: 1.0,
   treeDensity: 0.55,
@@ -64,6 +69,11 @@ export const DEFAULT_TRAIN_CONTROLS: Readonly<TrainControlsState> = {
   moonBeamBrightness: 0.4,
   terrainLight: 0.25,
   terrainMist: 0.36,
+  horizonBrightness: 1.18,
+  horizonHue: 217,
+  horizonSaturation: 0.12,
+  spineReliefMm: 2,
+  grainSize: 0.48,
   treeStyle: 'billboarded',
   cameraView: 'inside',
 };
@@ -101,6 +111,11 @@ function sanitize(partial: Partial<TrainControlsState>): TrainControlsState {
     ),
     terrainLight: clamp(Number.isFinite(partial.terrainLight) ? partial.terrainLight! : DEFAULT_TRAIN_CONTROLS.terrainLight, 0, 3),
     terrainMist: clamp(Number.isFinite(partial.terrainMist) ? partial.terrainMist! : DEFAULT_TRAIN_CONTROLS.terrainMist, 0, 1),
+    horizonBrightness: clamp(Number.isFinite(partial.horizonBrightness) ? partial.horizonBrightness! : DEFAULT_TRAIN_CONTROLS.horizonBrightness, 0, 2),
+    horizonHue: clamp(Number.isFinite(partial.horizonHue) ? partial.horizonHue! : DEFAULT_TRAIN_CONTROLS.horizonHue, 0, 360),
+    horizonSaturation: clamp(Number.isFinite(partial.horizonSaturation) ? partial.horizonSaturation! : DEFAULT_TRAIN_CONTROLS.horizonSaturation, 0, 1),
+    spineReliefMm: clamp(Number.isFinite(partial.spineReliefMm) ? partial.spineReliefMm! : DEFAULT_TRAIN_CONTROLS.spineReliefMm, 0, 6),
+    grainSize: clamp(Number.isFinite(partial.grainSize) ? partial.grainSize! : DEFAULT_TRAIN_CONTROLS.grainSize, 0.25, 1.5),
     treeStyle: sanitizeTreeStyle(partial.treeStyle),
     cameraView: sanitizeCameraView(partial.cameraView),
   };
@@ -234,6 +249,23 @@ const GROUPS: readonly { id: string; title: string; sliders: readonly SliderSpec
       { key: 'terrainMist', label: 'Mist', ariaLabel: 'Horizon mist', min: 0, max: 1, step: 0.02, format: v => `${Math.round(v * 100)}%` },
     ],
   },
+  {
+    id: 'horizon',
+    title: 'Horizon glow',
+    sliders: [
+      { key: 'horizonBrightness', label: 'Brightness', ariaLabel: 'Horizon brightness', min: 0, max: 2, step: 0.01, format: v => `${Math.round(v * 100)}%` },
+      { key: 'horizonSaturation', label: 'Saturation', ariaLabel: 'Horizon saturation', min: 0, max: 1, step: 0.01, format: v => `${Math.round(v * 100)}%` },
+      { key: 'horizonHue', label: 'Hue', ariaLabel: 'Horizon hue', min: 0, max: 360, step: 1, format: v => `${v}°`, fullWidth: true },
+    ],
+  },
+  {
+    id: 'book',
+    title: 'Book binding',
+    sliders: [
+      { key: 'spineReliefMm', label: 'Spine relief', ariaLabel: 'Spine relief', min: 0, max: 6, step: 0.25, format: v => `${v} mm` },
+      { key: 'grainSize', label: 'Grain size', ariaLabel: 'Leather grain size', min: 0.25, max: 1.5, step: 0.01, format: v => `${Math.round(v * 100)}%` },
+    ],
+  },
 ];
 
 function makeRadioRow<T extends string>(
@@ -289,7 +321,7 @@ export function mountTrainControls(): () => void {
   if (typeof document === 'undefined') return () => {};
 
   const panel = document.createElement('aside');
-  panel.setAttribute('aria-label', 'Lamplight Limited controls');
+  panel.setAttribute('aria-label', 'night-train controls');
   panel.style.cssText = [
     'position:fixed;top:112px;left:16px;z-index:25;width:274px;',
     'max-height:calc(100vh - 295px);overflow-y:auto;color-scheme:dark;scrollbar-width:thin;',
@@ -303,7 +335,7 @@ export function mountTrainControls(): () => void {
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;';
   const title = document.createElement('span');
-  title.textContent = 'Lamplight Controls';
+  title.textContent = 'night-train controls';
   title.style.cssText = 'font-weight:600;letter-spacing:0.03em;color:#f1d48a;font-size:12px;';
   const toggleBtn = document.createElement('button');
   toggleBtn.type = 'button';
@@ -437,6 +469,7 @@ export function mountTrainControls(): () => void {
       const val = next[key];
       input.value = String(val);
       out.value = spec.format(val);
+      if (key === 'horizonHue') input.style.accentColor = `hsl(${val} ${next.horizonSaturation * 100}% 65%)`;
     }
     syncRadioMap(styleRadios, next.treeStyle);
     syncRadioMap(camRadios, next.cameraView);

@@ -414,7 +414,10 @@ async function boot(): Promise<void> {
 
   // Adaptive soundtrack: Suno Studio stems blended by room and by distance to each gate.
   // Music starts muted each visit. ?mute=1 forces zero output for automated tests.
-  const soundtrack = new Soundtrack({ silent: new URLSearchParams(window.location.search).get('mute') === '1' });
+  const soundtrack = new Soundtrack({
+    silent: new URLSearchParams(window.location.search).get('mute') === '1',
+    roomAmbience: { 'jp-jungle-path': new URL('../worlds/jp-jungle-path/coqui-frogs.mp3', import.meta.url).href },
+  });
   if (import.meta.env.DEV) (window as unknown as { soundtrack: Soundtrack }).soundtrack = soundtrack;
   const initialVibe = vibeFor(initialWorldId);
   void soundtrack.load(

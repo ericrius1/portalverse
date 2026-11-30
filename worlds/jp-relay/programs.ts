@@ -1,7 +1,6 @@
 /**
- * The room's named chase programs (see README.md for how cues work). Timings
- * use the shared soundtrack's nominal 88 BPM. Tower offsets are independent;
- * this sets their pace, not sample-accurate synchronization with audio playback.
+ * The room's named chase programs (see README.md for how cues work).
+ * The lighting runs at 88 BPM with independent tower offsets.
  */
 import { compileProgram, hash01, type ChaseProgram, type CompiledProgram } from './cues';
 import { GLYPH } from './glyphs';

@@ -50,26 +50,24 @@ export const STEM_ROLES: Record<StemId, StemRole> = {
  * listed get DEFAULT_VIBE.
  */
 export const ROOM_VIBES: Record<string, Vibe> = {
-  'jp-world': { 'golden-bed': 1, 'shimmer-bells': 0.35, 'soft-beat': 0.45 },
-  'jp-garden': { 'golden-bed': 0.8, 'shimmer-bells': 0.6, 'lagoon-bed': 0.3, 'soft-beat': 0.4 },
-  fishpond: { 'lagoon-bed': 1, 'golden-bed': 0.35, 'soft-beat': 0.35 },
-  'jp-warp-jade': { 'lagoon-bed': 0.65, 'shimmer-bells': 0.3 },
-  'jp-warp-amber': { 'golden-bed': 0.65, 'shimmer-bells': 0.3 },
-  'jp-warp-violet': { 'holo-bed': 0.65, 'shimmer-bells': 0.3 },
-  'jp-jungle-path': { 'lagoon-bed': 0.8, 'abyss-bed': 0.25 },
-  'jp-reef': { 'lagoon-bed': 1, 'shimmer-bells': 0.45 },
-  'jp-apartment': { 'lofi-bed': 1, 'soft-beat': 0.6 },
-  // A dark bed under the beat its towers' chases are timed to.
-  'jp-relay': { 'abyss-bed': 0.75, 'soft-beat': 0.6 },
-  // The abyss stems lean on A and G naturals for their eerie colour: they only play alone.
-  'jp-abyss': { 'abyss-bed': 1, 'abyss-motif': 0.8 },
-  'jp-visages': { 'abyss-bed': 1, 'abyss-motif': 0.55 },
-  'jp-visages-claude': { 'abyss-bed': 1, 'abyss-motif': 0.6 },
-  'jp-visages-codex': { 'abyss-bed': 0.85, 'abyss-motif': 0.35 },
-  'jp-visage': { 'abyss-bed': 1, 'abyss-motif': 0.58 },
+  'jp-world': {},
+  'jp-garden': {},
+  fishpond: {},
+  'jp-warp-jade': {},
+  'jp-warp-amber': {},
+  'jp-warp-violet': {},
+  'jp-jungle-path': {},
+  'jp-reef': {},
+  'jp-apartment': {},
+  'jp-relay': {},
+  'jp-abyss': {},
+  'jp-visages': {},
+  'jp-visages-claude': {},
+  'jp-visages-codex': {},
+  'jp-visage': {},
   'eric-palace-lagoon': { 'golden-bed': 1, 'lagoon-bed': 0.6, 'shimmer-bells': 0.5 },
-  'laser-lab': { 'holo-bed': 0.9, 'soft-beat': 0.7 },
-  'alpine-sled': { 'shimmer-bells': 0.9, 'golden-bed': 0.5 },
+  'laser-lab': {},
+  'alpine-sled': {},
   'eric-biolum-grove': { 'shimmer-bells': 0.8, 'lagoon-bed': 0.5, 'holo-bed': 0.35 },
   'eric-sun-observatory': { 'golden-bed': 1, 'shimmer-bells': 0.5, 'holo-bed': 0.15 },
   'honey-hood': { 'lofi-bed': 0.9, 'soft-beat': 0.8, 'golden-bed': 0.3 },
@@ -81,8 +79,7 @@ export const ROOM_VIBES: Record<string, Vibe> = {
   'eric-resonance-hall': {},
   // (the wind is the dunes' music: only a warm bed under it, quiet, for when the music's on)
   'eric-singing-dunes': { 'golden-bed': 0.4, 'shimmer-bells': 0.2 },
-  // (a night train: a warm lo-fi bed and a soft beat like the rails, the bells for the lamps going by)
-  'jp-night-train': { 'lofi-bed': 0.85, 'golden-bed': 0.35, 'soft-beat': 0.45, 'shimmer-bells': 0.25 },
+  'jp-night-train': {},
   '__cosmic-meta__': { 'shimmer-bells': 0.9, 'holo-bed': 0.55, 'golden-bed': 0.25 },
 };
 export const DEFAULT_VIBE: Vibe = { 'holo-bed': 0.6, 'shimmer-bells': 0.4, 'golden-bed': 0.3 };

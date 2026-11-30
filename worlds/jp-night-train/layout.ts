@@ -1,5 +1,5 @@
 /**
- * Where everything on the Lamplight Limited is (room metres: y up, the floor at y = 0, the entrance portal at
+ * Where everything on night-train is (room metres: y up, the floor at y = 0, the entrance portal at
  * the rear saloon's outer door and the exit at the front saloon's outer door).
  *
  * Three open saloon cars are coupled by enclosed gangways. They are drawn about 1.3×

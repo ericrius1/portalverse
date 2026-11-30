@@ -22,6 +22,7 @@ beforeAll(async () => {
   writeFileSync(join(root, 'assets', 'app-abc.js'), script);
   writeFileSync(join(root, 'assets', 'tiny-abc.js'), 'export {};');
   writeFileSync(join(root, 'assets', 'shot-abc.png'), picture);
+  writeFileSync(join(root, 'assets', 'frogs.mp3'), '0123456789');
   await precompressDirectory(root);
   app = createPortalverseServer({ port: 0, host: '127.0.0.1', quiet: true, staticDir: root });
   port = (await app.start()).port;
@@ -33,13 +34,13 @@ afterAll(async () => {
 });
 
 /** A raw request: unlike fetch, node:http neither asks for compression nor undoes it. */
-function load(path: string, acceptEncoding?: string, method = 'GET') {
-  return new Promise<{ headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
-    const headers = acceptEncoding === undefined ? {} : { 'accept-encoding': acceptEncoding };
+function load(path: string, acceptEncoding?: string, method = 'GET', range?: string) {
+  return new Promise<{ status?: number; headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+    const headers = { ...(acceptEncoding && { 'accept-encoding': acceptEncoding }), ...(range && { range }) };
     const req = (method === 'GET' ? get : request)({ port, host: '127.0.0.1', path, method, headers }, res => {
       const chunks: Buffer[] = [];
       res.on('data', chunk => chunks.push(chunk));
-      res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
     });
     req.on('error', reject);
     if (method !== 'GET') req.end();
@@ -101,6 +102,21 @@ describe('serving compressed static files', () => {
     const { headers, body } = await load('/assets/shot-abc.png', 'br, gzip');
     expect(headers['content-encoding']).toBeUndefined();
     expect(body.equals(picture)).toBe(true);
+  });
+
+  it('serves MP3 probes, seeks and unsatisfiable ranges', async () => {
+    for (const [range, bytes, contentRange] of [
+      ['bytes=0-1', '01', 'bytes 0-1/10'],
+      ['bytes=7-', '789', 'bytes 7-9/10'],
+      ['bytes=-2', '89', 'bytes 8-9/10'],
+    ]) {
+      const { status, headers, body } = await load('/assets/frogs.mp3', undefined, 'GET', range);
+      expect(status).toBe(206);
+      expect(headers['content-type']).toBe('audio/mpeg');
+      expect(headers['content-range']).toBe(contentRange);
+      expect(body.toString()).toBe(bytes);
+    }
+    expect((await load('/assets/frogs.mp3', undefined, 'GET', 'bytes=10-')).status).toBe(416);
   });
 
   it('compresses the page for the app routes too', async () => {
