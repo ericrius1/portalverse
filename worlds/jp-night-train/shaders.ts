@@ -1,19 +1,19 @@
 /**
  * The Lamplight Limited's light, in WGSL, wired into Three.js node materials with `wgslFn`.
  *
- *   nt_windowVis  how much of a trackside lamp reaches a point inside the cars: the segment to the lamp must pass a
- *                 window's opening at both faces of the wall (the CPU twin is `windowVis` in layout.ts)
- *   nt_surface    every interior surface's light: the pendant and sconce lamps (warm), and the passing lamps
- *                 through the windows (cool), each with a little specular, so their window-shaped pools and glints
- *                 sweep across the benches, the floor and the brass as they go by
- *   nt_volume     the haze's glow, after Eric's Resonance Hall (worlds/eric-resonance-hall/shaders/post.wgsl
- *                 `moonShafts` and `fireInScatter`): the view ray is cut at the scene's depth, marched with an
- *                 interleaved-gradient jitter, and at each sample every nearby lamp's light is let through the windows
- *                 by the same analytic test as the moon's through his panes, weighted by a Henyey-Greenstein phase;
- *                 the warm lamps' glow is his closed-form point-light integral. Moving lamps make the shafts sweep.
+ *   nt_moonWindowVis       how much directional moonlight reaches a point inside the cars through both faces of the
+ *                          side wall (the 14 cm reveal naturally narrows & clips beams as the train curves)
+ *   nt_forestTransmittance synchronized passing pine/broadleaf tree & foliage shadow field along the 420 m track loop
+ *                          (CPU twin in `forest.ts` places matching 3D silhouette trees outside the windows)
+ *   nt_surface             every interior surface's light: warm gas-mantle pendants & sconces, plus cool silver
+ *                          moonlight through the windows broken up by track turns and passing trees/foliage
+ *   nt_volume              the cabin haze's moon shafts, adapted from Eric's Resonance Hall: marches each car's lower
+ *                          illuminated volume with interleaved-gradient jitter, testing window apertures and passing
+ *                          foliage shadows at each sample so tree trunks & branches slice crisp moving bars through the air
  */
 import { wgsl, wgslFn, type vec3 } from 'three/tsl';
-import { BAY, BAYS, BELLOWS, BODY, CAR_LEN, CAR_PITCH, DOOR, END_T, END_Z, ETCHED, GANGWAY, GROUND_Y, LAMP, LIGHT_BOUNDARY_PAD, PLATFORM, WINDOW } from './layout';
+import { BAY, BAYS, BELLOWS, BODY, CAR_LEN, CAR_PITCH, DOOR, END_T, END_Z, ETCHED, GANGWAY, GROUND_Y, LIGHT_BOUNDARY_PAD, PLATFORM, WINDOW } from './layout';
+import { FOREST_LAYERS } from './forest';
 
 const f = (x: number) => x.toFixed(5);
 
@@ -55,10 +55,15 @@ const NT_WIN_R: f32 = ${f(WINDOW.r)};
 const NT_TRANSOM: f32 = ${f(WINDOW.transom)};
 const NT_BAR: f32 = ${f(WINDOW.bar)};
 const NT_ETCHED: f32 = ${f(ETCHED)};
-const NT_LAMP_X: f32 = ${f(LAMP.x)};
-const NT_LAMP_Y: f32 = ${f(LAMP.y)};
-const NT_LAMP_S: f32 = ${f(LAMP.spacing)};
 const NT_GROUND_Y: f32 = ${f(GROUND_Y)};
+const NT_L0_H: f32 = ${f(FOREST_LAYERS[0].h)};
+const NT_L0_P: f32 = ${f(FOREST_LAYERS[0].period)};
+const NT_L0_RPHASE: f32 = ${f(FOREST_LAYERS[0].rightPhase)};
+const NT_L0_W: f32 = ${f(FOREST_LAYERS[0].shadowWeight)};
+const NT_L1_H: f32 = ${f(FOREST_LAYERS[1].h)};
+const NT_L1_P: f32 = ${f(FOREST_LAYERS[1].period)};
+const NT_L1_RPHASE: f32 = ${f(FOREST_LAYERS[1].rightPhase)};
+const NT_L1_W: f32 = ${f(FOREST_LAYERS[1].shadowWeight)};
 const NT_PENDANT_Y: f32 = ${f(LIGHTS.pendant.y)};
 const NT_SCONCE_X: f32 = ${f(LIGHTS.sconce.x)};
 const NT_SCONCE_Y: f32 = ${f(LIGHTS.sconce.y)};
@@ -67,14 +72,41 @@ const NT_LANTERN_X: f32 = ${f(LIGHTS.lantern.x)};
 const NT_LANTERN_Y: f32 = ${f(LIGHTS.lantern.y)};
 const NT_LANTERN_OUT: f32 = ${f(LIGHTS.lantern.out)};
 
-// the lamps' colours: the cabin's are gas-mantle warm, the trackside arc lamps a pale cool white
-const NT_WARM: vec3f = vec3f(1.0, 0.70, 0.42);
-const NT_ARC: vec3f = vec3f(0.80, 0.90, 1.0);
+// cool silvery moonlight
+const NT_MOON: vec3f = vec3f(0.68, 0.82, 1.0);
+
+fn nt_hash11(p: f32) -> f32 {
+  var x = fract(p * 0.1031);
+  x *= x + 33.33;
+  x *= x + x;
+  return fract(x);
+}
+
+fn nt_vnoise1(x: f32) -> f32 {
+  let i = floor(x);
+  let fr = fract(x);
+  let u = fr * fr * (3.0 - 2.0 * fr);
+  return mix(nt_hash11(i), nt_hash11(i + 1.0), u);
+}
 
 fn nt_hash13(pin: vec3f) -> f32 {
   var p3 = fract(pin * 0.1031);
   p3 += dot(p3, p3.zyx + 31.32);
   return fract((p3.x + p3.y) * p3.z);
+}
+
+/** Independent organic filament/gas-mantle flicker in [range.x, range.y] uniquely seeded per light fixture. */
+fn nt_lampFlicker(key: vec3f, t: f32, range: vec2f) -> f32 {
+  let span = range.y - range.x;
+  if (span <= 1e-4) { return range.y; }
+  let h = nt_hash13(key * 13.71 + vec3f(1.7, 5.3, 9.1));
+  let rate = 0.78 + h * 0.48;
+  let slow = nt_vnoise1(t * (2.4 * rate) + h * 173.1);
+  let fast = nt_vnoise1(t * (13.5 * rate) + h * 419.7 + 19.3);
+  let d = nt_vnoise1(t * (5.1 * rate) + h * 733.3 + 41.7);
+  let d2 = d * d;
+  let wave = clamp(0.54 * slow + 0.32 * fast + 0.14 * (1.0 - d2 * d2), 0.0, 1.0);
+  return range.x + span * wave;
 }
 
 fn nt_noise3(p: vec3f) -> f32 {
@@ -119,33 +151,66 @@ fn nt_aperture(z: f32, y: f32, soft: f32) -> f32 {
   return open;
 }
 
-/** a lamp at L's light let through the windows to p (1 for anything outside the car bodies) */
-fn nt_windowVis(p: vec3f, L: vec3f) -> f32 {
+/** directional moonlight let through both faces of the side wall to p (1 for anything outside the car bodies) */
+fn nt_moonWindowVis(p: vec3f, moonDir: vec3f) -> f32 {
   let inside = abs(p.x) < NT_HALF_W + ${f(LIGHT_BOUNDARY_PAD)} && abs(p.z) < NT_END_Z && p.y < NT_CEIL + ${f(LIGHT_BOUNDARY_PAD)};
   if (!inside) { return 1.0; }
-  // Lamps stand at 3.9 m above the 2.18 m window head, so light through the windows slopes strictly downward.
-  if (p.y > NT_HEAD + 0.12) { return 0.0; }
-  let s = sign(L.x);
+  if (p.y > NT_HEAD + 0.08) { return 0.0; }
+  if (abs(moonDir.x) < 0.04 || moonDir.y <= 0.02) { return 0.0; }
+  let s = sign(moonDir.x);
+  let invMx = 1.0 / moonDir.x;
   var vis = 1.0;
   for (var w = 0; w < 2; w++) {
     let wx = select(NT_HALF_W, NT_OUTER_W, w == 1);
-    let t = (s * wx - p.x) / (L.x - p.x);
-    let q = p + (L - p) * t;
-    let dist = length(q - p);
-    vis *= nt_aperture(q.z, q.y, 0.01 + dist * 0.012);
+    let t = (s * wx - p.x) * invMx;
+    if (t <= 0.0) { return 0.0; }
+    let qy = p.y + moonDir.y * t;
+    let qz = p.z + moonDir.z * t;
+    vis *= nt_aperture(qz, qy, 0.012 + t * 0.014);
     if (vis <= 0.0) { return 0.0; }
-    // (the etched top light lets less by than the clear pane below the transom)
-    if (w == 0 && q.y > NT_TRANSOM) { vis *= NT_ETCHED; }
+    if (w == 0 && qy > NT_TRANSOM) { vis *= NT_ETCHED; }
   }
   return vis;
 }
 
-/** Henyey-Greenstein, forward-leaning, with an isotropic floor (1 = isotropic) */
+/**
+ * Hardware-bilinear lookup into the shared 2048x256 silhouette atlas (R = Layer 0 near broadleafs & copses,
+ * G = Layer 1 mid-distance pines & mixed woods) at live lateral distances layerX = (nearX, midX).
+ */
+fn nt_forestTransmittance(p: vec3f, moonDir: vec3f, travelLayers: vec4f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> f32 {
+  if (abs(moonDir.x) < 0.04) { return 0.0; }
+  let side = sign(moonDir.x);
+  let invMx = 1.0 / moonDir.x;
+  let isRight = side > 0.0;
+  var trans = 1.0;
+
+  let t0 = (side * layerX.x - p.x) * invMx;
+  if (t0 > 0.0) {
+    let hy0 = p.y + t0 * moonDir.y - NT_GROUND_Y;
+    if (hy0 > 0.0 && hy0 < NT_L0_H) {
+      let u0 = (p.z + t0 * moonDir.z - travelLayers.x) / NT_L0_P + select(0.0, NT_L0_RPHASE, isRight);
+      let occ0 = textureSampleLevel(forestTex, forestSmp, vec2f(u0, hy0 / NT_L0_H), 0.0).r;
+      trans *= 1.0 - occ0 * NT_L0_W;
+    }
+  }
+  let t1 = (side * layerX.y - p.x) * invMx;
+  if (t1 > 0.0 && trans > 0.02) {
+    let hy1 = p.y + t1 * moonDir.y - NT_GROUND_Y;
+    if (hy1 > 0.0 && hy1 < NT_L1_H) {
+      let u1 = (p.z + t1 * moonDir.z - travelLayers.y) / NT_L1_P + select(0.0, NT_L1_RPHASE, isRight);
+      let occ1 = textureSampleLevel(forestTex, forestSmp, vec2f(u1, hy1 / NT_L1_H), 0.0).g;
+      trans *= 1.0 - occ1 * NT_L1_W;
+    }
+  }
+  return trans;
+}
+
+/** Henyey-Greenstein, forward-leaning, with a strong isotropic floor so broadside moon shafts stay luminous */
 fn nt_phase(c: f32) -> f32 {
-  let g = 0.45;
+  let g = 0.42;
   let denom = 1.0 + g * g - 2.0 * g * c;
   let hg = (1.0 - g * g) / (denom * sqrt(denom));
-  return 0.3 + 0.7 * hg;
+  return 0.46 + 0.54 * hg;
 }
 
 /** one light's diffuse and specular at a surface */
@@ -163,65 +228,102 @@ fn nt_point(p: vec3f, n: vec3f, v: vec3f, L: vec3f, col: vec3f, alb: vec3f, spec
   return nt_one(n, v, d * inverseSqrt(max(d2, 1e-6)), col / (d2 + 0.12), alb, spec, gloss);
 }
 
-/** all the light at a surface point: the cabin's lamps where it's inside, the passing lamps through the windows */
-fn nt_lit(p: vec3f, n: vec3f, v: vec3f, alb: vec3f, spec: vec3f, gloss: f32, lamps: vec4f) -> vec3f {
+/** Canonical per-fixture key for any emissive shade or lantern point p in car-canonical space. */
+fn nt_shadeLampKey(p: vec3f) -> vec3f {
+  if (abs(p.z) > NT_END_Z) {
+    return vec3f(sign(p.x), 4.0, sign(p.z));
+  }
+  let cz = nt_car(p.z);
+  if (abs(cz.x) >= NT_CAR_HALF) {
+    return vec3f(0.0, 3.0, sign(p.z) * NT_CAR_PITCH * 0.5);
+  }
+  let zc = cz.y * NT_CAR_PITCH;
+  if (abs(p.x) < 0.5) {
+    return vec3f(0.0, 1.0, zc + nt_bay(cz.x).y);
+  }
+  let pier = clamp(round(cz.x / NT_BAY), -4.0, 4.0) * NT_BAY;
+  return vec3f(sign(p.x), 2.0, zc + pier);
+}
+
+/** all the light at a surface point: independently flickering cabin lamps, and directional moonlight through windows & foliage */
+fn nt_lit(p: vec3f, n: vec3f, v: vec3f, alb: vec3f, spec: vec3f, gloss: f32, moon: vec4f, misc: vec4f, warmCol: vec3f, travelLayers: vec4f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
   var col = vec3f(0.0);
   let cz = nt_car(p.z);
   let zl = cz.x;
   let zc = cz.y * NT_CAR_PITCH;
-  let warm = lamps.w;
+  let t = misc.x;
+  let baseWarm = misc.y;
+  let flkRange = misc.zw;
+  let avgWarm = baseWarm * mix(flkRange.x, flkRange.y, 0.55);
   let inCar = abs(zl) < NT_CAR_HALF + 0.02 && abs(p.x) < NT_OUTER_W + 0.02 && p.y < NT_CEIL + 0.3;
   let onPlatform = abs(p.z) > NT_END_Z + NT_END_T - 0.02;
   if (inCar) {
     let b = nt_bay(zl);
+    let maxC = (NT_BAYS - 1.0) * 0.5 * NT_BAY;
     for (var j = -1; j <= 1; j++) {
-      let c = clamp(b.y + f32(j) * NT_BAY, -(NT_BAYS - 1.0) * 0.5 * NT_BAY, (NT_BAYS - 1.0) * 0.5 * NT_BAY);
+      let c = b.y + f32(j) * NT_BAY;
+      if (abs(c) > maxC + 0.01) { continue; }
+      let fade = smoothstep(NT_BAY * 1.5, NT_BAY * 1.05, abs(zl - c));
+      if (fade <= 0.0) { continue; }
       // (the alabaster bowl sends most of its light down; the ceiling above it gets a soft share)
       let F = vec3f(0.0, NT_PENDANT_Y, zc + c);
+      if (dot(n, F - p) <= 0.0) { continue; }
+      let flk = nt_lampFlicker(vec3f(0.0, 1.0, zc + c), t, flkRange);
       let up = normalize(F - p).y;
-      col += nt_point(p, n, v, F, NT_WARM * 2.2 * warm * mix(0.3, 1.0, smoothstep(-0.25, 0.4, up)), alb, spec, gloss);
+      col += nt_point(p, n, v, F, warmCol * 2.2 * baseWarm * flk * fade * mix(0.3, 1.0, smoothstep(-0.25, 0.4, up)), alb, spec, gloss);
     }
-    // the sconces on the piers each side
-    let pier = clamp(round(zl / NT_BAY), -4.0, 4.0) * NT_BAY;
-    for (var s = -1.0; s <= 1.0; s += 2.0) {
-      col += nt_point(p, n, v, vec3f(s * NT_SCONCE_X, NT_SCONCE_Y, zc + pier), NT_WARM * 0.45 * warm, alb, spec, gloss);
+    // the sconces on the two bracketing piers each side (smoothly faded so independent flicker never shows a bay seam)
+    let pLo = floor(zl / NT_BAY);
+    for (var pi = 0; pi <= 1; pi++) {
+      let pIdx = pLo + f32(pi);
+      if (pIdx < -4.0 || pIdx > 4.0) { continue; }
+      let pier = pIdx * NT_BAY;
+      let fade = smoothstep(NT_BAY, NT_BAY * 0.5, abs(zl - pier));
+      if (fade <= 0.0) { continue; }
+      for (var s = -1.0; s <= 1.0; s += 2.0) {
+        let L = vec3f(s * NT_SCONCE_X, NT_SCONCE_Y, zc + pier);
+        if (dot(n, L - p) <= 0.0) { continue; }
+        let flk = nt_lampFlicker(vec3f(s, 2.0, zc + pier), t, flkRange);
+        col += nt_point(p, n, v, L, warmCol * 0.45 * baseWarm * flk * fade, alb, spec, gloss);
+      }
     }
     // the room's own bounce: warm from the lamps, a little more from below the ceiling
-    col += alb * NT_WARM * (0.032 + 0.02 * (0.5 - 0.5 * n.y)) * warm;
+    col += alb * warmCol * (0.030 + 0.018 * (0.5 - 0.5 * n.y)) * avgWarm;
   } else if (onPlatform) {
-    let e = sign(p.z) * (NT_END_Z + NT_END_T + NT_LANTERN_OUT);
+    let endSign = sign(p.z);
+    let e = endSign * (NT_END_Z + NT_END_T + NT_LANTERN_OUT);
     for (var s = -1.0; s <= 1.0; s += 2.0) {
-      col += nt_point(p, n, v, vec3f(s * NT_LANTERN_X, NT_LANTERN_Y, e), NT_WARM * 0.7 * warm, alb, spec, gloss);
+      let flk = nt_lampFlicker(vec3f(s, 4.0, endSign), t, flkRange);
+      col += nt_point(p, n, v, vec3f(s * NT_LANTERN_X, NT_LANTERN_Y, e), warmCol * 0.7 * baseWarm * flk, alb, spec, gloss);
     }
-    col += alb * vec3f(0.012, 0.016, 0.03);
+    col += alb * vec3f(0.014, 0.018, 0.034);
   } else if (abs(p.x) < NT_OUTER_W + 0.05 && p.y > -0.2) {
     // the gangway's one small lamp
     let g = sign(p.z) * NT_CAR_PITCH * 0.5;
-    col += nt_point(p, n, v, vec3f(0.0, NT_GANG_Y, g), NT_WARM * 0.5 * warm, alb, spec, gloss);
-    col += alb * NT_WARM * 0.015 * warm;
+    let flk = nt_lampFlicker(vec3f(0.0, 3.0, g), t, flkRange);
+    col += nt_point(p, n, v, vec3f(0.0, NT_GANG_Y, g), warmCol * 0.5 * baseWarm * flk, alb, spec, gloss);
+    col += alb * warmCol * 0.015 * baseWarm * flk;
   }
-  // the night outside: a faint cool sky light on anything facing up and out
-  col += alb * vec3f(0.006, 0.009, 0.018) * (0.5 + 0.5 * n.y);
-  // the trackside lamps, through the windows (cull backfaces, ceiling and out-of-window y before nt_windowVis)
-  let insideBody = abs(p.x) < NT_HALF_W + ${f(LIGHT_BOUNDARY_PAD)} && abs(p.z) < NT_END_Z && p.y < NT_CEIL + ${f(LIGHT_BOUNDARY_PAD)};
-  if (!insideBody || p.y <= NT_HEAD + 0.12) {
-    for (var side = -1.0; side <= 1.0; side += 2.0) {
-      if (insideBody) {
-        let tIn = (NT_HALF_W - side * p.x) / (NT_LAMP_X - side * p.x);
-        let qy = p.y + (NT_LAMP_Y - p.y) * tIn;
-        if (qy < NT_SILL - 0.14 || qy > NT_HEAD + 0.14) { continue; }
-      }
-      let phase = select(lamps.y, lamps.x, side > 0.0);
-      let k0 = floor((p.z - phase) / NT_LAMP_S);
-      for (var j = 0; j < 2; j++) {
-        let L = vec3f(side * NT_LAMP_X, NT_LAMP_Y, phase + (k0 + f32(j)) * NT_LAMP_S);
-        let d = L - p;
-        if (dot(n, d) <= 0.0) { continue; }
-        let d2 = dot(d, d);
-        if (insideBody && d2 > 625.0) { continue; }
-        let vis = nt_windowVis(p, L);
+  // the night outside: a cool moonlit sky ambient on anything facing up and out
+  col += alb * vec3f(0.008, 0.012, 0.024) * (0.5 + 0.5 * n.y);
+  // directional moonlight through the windows, sliced and dappled by the passing trees & foliage
+  let md = moon.xyz;
+  if (moon.w > 0.0 && dot(n, md) > 0.0 && abs(md.x) >= 0.04 && md.y > 0.02) {
+    let insideBody = abs(p.x) < NT_HALF_W + ${f(LIGHT_BOUNDARY_PAD)} && abs(p.z) < NT_END_Z && p.y < NT_CEIL + ${f(LIGHT_BOUNDARY_PAD)};
+    var canHit = !insideBody;
+    if (insideBody && p.y <= NT_HEAD + 0.08) {
+      let s = sign(md.x);
+      let tIn = (s * NT_HALF_W - p.x) / md.x;
+      let qy = p.y + md.y * tIn;
+      canHit = tIn > 0.0 && qy >= NT_SILL - 0.14 && qy <= NT_HEAD + 0.14;
+    }
+    if (canHit) {
+      let winVis = nt_moonWindowVis(p, md);
+      if (winVis > 0.0) {
+        let treeVis = nt_forestTransmittance(p, md, travelLayers, layerX, forestTex, forestSmp);
+        let vis = winVis * treeVis;
         if (vis > 0.0) {
-          col += nt_one(n, v, d * inverseSqrt(d2), NT_ARC * lamps.z * vis / (d2 + 1.0), alb, spec, gloss);
+          col += nt_one(n, v, md, NT_MOON * moon.w * vis, alb, spec, gloss);
         }
       }
     }
@@ -245,12 +347,11 @@ fn nt_mahogany(p: vec3f, n: vec3f) -> vec3f {
 const helpers = wgsl(HELPERS);
 
 /**
- * Every lit surface on the train: p and n in room space, the camera, q the part's own coordinates (the velvet's
- * tufting is laid out in them), the material, lamps (x, y the two sides' lamp phases, z their intensity, w the
- * cabin's), misc (x the time).
+ * Every lit surface on the train: p and n in car-canonical space, the camera, q the part's own coordinates,
+ * matId, moon (xyz car-local unit direction toward moon, w surface irradiance), misc (x time, y travelForest, z warm).
  */
 const SURFACE = /* wgsl */ `
-fn nt_surface(p: vec3f, nIn: vec3f, cam: vec3f, q: vec3f, matId: f32, lamps: vec4f, misc: vec4f) -> vec3f {
+fn nt_surface(p: vec3f, nIn: vec3f, cam: vec3f, q: vec3f, matId: f32, moon: vec4f, misc: vec4f, warmCol: vec3f, travelLayers: vec4f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
   let v = normalize(cam - p);
   var n = normalize(nIn);
   if (dot(n, v) < 0.0) { n = -n; }
@@ -334,8 +435,9 @@ fn nt_surface(p: vec3f, nIn: vec3f, cam: vec3f, q: vec3f, matId: f32, lamps: vec
       spec = vec3f(1.0, 0.74, 0.36);
       gloss = 110.0;
       let rr = reflect(-v, n);
-      let env = mix(vec3f(0.012, 0.01, 0.012), vec3f(0.34, 0.22, 0.11), smoothstep(-0.3, 0.7, rr.y));
-      emit = spec * env * lamps.w * select(0.25, 1.0, abs(p.x) < NT_OUTER_W && abs(p.z) < NT_PLAT_Z1);
+      let env = mix(vec3f(0.012, 0.01, 0.012), warmCol * 0.32, smoothstep(-0.3, 0.7, rr.y));
+      let avgWarm = misc.y * mix(misc.z, misc.w, 0.55);
+      emit = spec * env * avgWarm * select(0.25, 1.0, abs(p.x) < NT_OUTER_W && abs(p.z) < NT_PLAT_Z1);
     }
     case 4: {
       // the ceiling: ivory paint, gilt lines at the bays' edges and round the clerestory, a faint stencilled lattice
@@ -419,33 +521,28 @@ fn nt_surface(p: vec3f, nIn: vec3f, cam: vec3f, q: vec3f, matId: f32, lamps: vec
     }
     default: {}
   }
-  return nt_lit(p, n, v, alb, spec, gloss, lamps) + emit;
+  return nt_lit(p, n, v, alb, spec, gloss, moon, misc, warmCol, travelLayers, layerX, forestTex, forestSmp) + emit;
 }
 `;
 export const surfaceFn = wgslFn(SURFACE, [helpers]);
 
 /**
- * The haze: ro the eye, pw where the view ray leaves the haze's box (its back face), tScene how far the ray gets
- * before the scene's depth stops it, px the pixel, lamps as nt_surface's, q (x max steps per lamp slab, y frame,
- * z density, w time).
- *
- * Lamps stand at 3.9 m above the 2.18 m window head, so their shafts stay strictly below y = NT_HEAD + 0.12 and
- * within ~13.5 m along Z of each passing lamp. Intersecting the ray with that lower box and with each overlapping
- * lamp's Z-slab concentrates all steps inside illuminated air (zero steps in ceiling/clerestory pixels or dark
- * inter-lamp gaps) and gates 3D smoke noise strictly on visible samples. Pendant halos are drawn separately as
- * instanced additive sprites instead of 48 atan() calls per pixel.
+ * The volumetric moon shafts: ro the eye, pw where the view ray leaves this car's haze box (back face), tScene the
+ * scene depth distance, px the pixel, moon (xyz car-local direction toward moon, w volume brightness), q (x max steps,
+ * y frame, z haze density, w elapsed), travelLayers (wrapped travel for layers 0, 1, 2), layerX (near/mid distance),
+ * carZ canonical car offset.
  */
 const VOLUME = /* wgsl */ `
-fn nt_volume(ro: vec3f, pw: vec3f, tScene: f32, px: vec2f, lamps: vec4f, q: vec4f, carZ: f32) -> vec3f {
-  let maxPerLamp = i32(q.x);
-  if (maxPerLamp <= 0) { return vec3f(0.0); }
-  let NT_VOL_TOP = NT_HEAD + 0.12;
-  let NT_VOL_MAX_T = 42.0;
-  let NT_LAMP_R = 13.5;
+fn nt_volume(ro: vec3f, pw: vec3f, tScene: f32, px: vec2f, moon: vec4f, q: vec4f, travelLayers: vec4f, layerX: vec2f, carZ: f32, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
+  let maxSteps = i32(q.x);
+  let md = moon.xyz;
+  if (maxSteps <= 0 || moon.w <= 0.0 || abs(md.x) < 0.05 || md.y <= 0.02) { return vec3f(0.0); }
+  let NT_VOL_TOP = NT_HEAD + 0.08;
+  let NT_VOL_MAX_T = 26.0;
   let toP = pw - ro;
   let tBack = length(toP);
   let rd = toP / max(tBack, 1e-5);
-  // Slab test against this car's illuminated lower volume (ceiling/clerestory skip out immediately).
+  // Slab test against this car's lower illuminated volume (ceiling/clerestory skip out immediately).
   let lo = vec3f(-NT_HALF_W, 0.0, carZ - NT_CAR_HALF);
   let hi = vec3f(NT_HALF_W, NT_VOL_TOP, carZ + NT_CAR_HALF);
   let rds = select(rd, vec3f(1e-6), abs(rd) < vec3f(1e-6));
@@ -454,105 +551,102 @@ fn nt_volume(ro: vec3f, pw: vec3f, tScene: f32, px: vec2f, lamps: vec4f, q: vec4
   let t1 = (hi - ro) * inv;
   let tn = max(max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z)), 0.0);
   let tf = min(min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z)), min(tScene, tn + NT_VOL_MAX_T));
-  if (tf <= tn) { return vec3f(0.0); }
+  let seg = tf - tn;
+  if (seg <= 1e-4) { return vec3f(0.0); }
 
   let pj = px + q.y * 5.588238;
   let j = fract(52.9829189 * fract(dot(pj, vec2f(0.06711056, 0.00583715))));
-  let zA = ro.z + rd.z * tn;
-  let zB = ro.z + rd.z * tf;
-  let zMin = min(zA, zB);
-  let zMax = max(zA, zB);
-  let useZSlab = abs(rd.z) > 1e-4;
-  let invRdZ = select(0.0, 1.0 / rd.z, useZSlab);
+  let s = sign(md.x);
+  let invMx = 1.0 / md.x;
+  let phase = nt_phase(dot(rd, md));
+  let n = clamp(i32(ceil(seg * 1.25)), 12, maxSteps);
+  let dt = seg / f32(n);
 
   var acc = 0.0;
-  for (var side = -1.0; side <= 1.0; side += 2.0) {
-    let phase = select(lamps.y, lamps.x, side > 0.0);
-    let k0 = i32(ceil((zMin - NT_LAMP_R - phase) / NT_LAMP_S));
-    let k1 = min(i32(floor((zMax + NT_LAMP_R - phase) / NT_LAMP_S)), k0 + 2);
-    for (var k = k0; k <= k1; k++) {
-      let lz = phase + f32(k) * NT_LAMP_S;
-      var sa = tn;
-      var sb = tf;
-      if (useZSlab) {
-        let tZa = (lz - NT_LAMP_R - ro.z) * invRdZ;
-        let tZb = (lz + NT_LAMP_R - ro.z) * invRdZ;
-        sa = max(tn, min(tZa, tZb));
-        sb = min(tf, max(tZa, tZb));
-      } else if (abs(ro.z - lz) >= NT_LAMP_R) {
-        continue;
-      }
-      let seg = sb - sa;
-      if (seg <= 1e-4) { continue; }
-      let L = vec3f(side * NT_LAMP_X, NT_LAMP_Y, lz);
-      // Adaptive step count concentrated inside this lamp's lit Z-slab (min 8 steps keeps close shafts smooth).
-      let n = clamp(i32(ceil(seg * 1.3)), 8, maxPerLamp);
-      let dt = seg / f32(n);
-      for (var i = 0; i < n; i++) {
-        let t = sa + (f32(i) + j) * dt;
-        let p = ro + rd * t;
-        // Fast inner-wall vertical window check before calling full 2-plane nt_windowVis.
-        let tIn = (NT_HALF_W - side * p.x) / (NT_LAMP_X - side * p.x);
-        let qy = p.y + (NT_LAMP_Y - p.y) * tIn;
-        if (qy < NT_SILL - 0.12 || qy > NT_HEAD + 0.12) { continue; }
-        let vis = nt_windowVis(p, L);
-        if (vis > 0.0) {
-          let d = L - p;
-          let d2 = dot(d, d);
-          let fade = 1.0 - smoothstep(NT_LAMP_R - 2.5, NT_LAMP_R, abs(d.z));
-          let drift = 0.6 + 0.4 * nt_noise3(p * 0.8 + vec3f(q.w * 0.07, q.w * 0.03, 0.0));
-          acc += vis * fade * drift * nt_phase(dot(rd, d * inverseSqrt(d2))) / (d2 + 1.0) * dt;
-        }
-      }
-    }
+  for (var i = 0; i < n; i++) {
+    let t = tn + (f32(i) + j) * dt;
+    let p = ro + rd * t;
+    // Fast inner-wall vertical window check before 2-plane aperture & silhouette atlas lookup.
+    let tIn = (s * NT_HALF_W - p.x) * invMx;
+    if (tIn <= 0.0) { continue; }
+    let qy = p.y + md.y * tIn;
+    if (qy < NT_SILL - 0.08 || qy > NT_HEAD + 0.08) { continue; }
+    let winVis = nt_moonWindowVis(p, md);
+    if (winVis <= 0.0) { continue; }
+    let treeVis = nt_forestTransmittance(p, md, travelLayers, layerX, forestTex, forestSmp);
+    if (treeVis <= 0.01) { continue; }
+    let drift = 0.68 + 0.32 * nt_noise3(p * 0.75 + vec3f(q.w * 0.06, q.w * 0.025, 0.0));
+    let crossFade = 1.0 - 0.18 * smoothstep(0.0, 3.8, s * NT_HALF_W - p.x);
+    let distFade = exp(-t * 0.045);
+    acc += winVis * treeVis * drift * crossFade * distFade * dt;
   }
-  return NT_ARC * lamps.z * acc * q.z;
+  return NT_MOON * moon.w * phase * acc * q.z;
 }
 `;
 export const volumeFn = wgslFn(VOLUME, [helpers]);
 
-/** the night ground under and beside the line, scrolling past; lit by the passing lamps */
+/**
+ * The moonlit night ground under and beside the line: curves ballast, sleepers, and steel rails along the exact same
+ * circular arc (`trackCurve = (curvature, anchorZ)`) as the articulated cars and silhouette forest ribbons.
+ */
 const GROUND = /* wgsl */ `
-fn nt_ground(p: vec3f, cam: vec3f, lamps: vec4f, travel: f32) -> vec3f {
+fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f, trackCurve: vec2f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
+  // Transform world (p.x, p.z) into curved-track (lat, arcZ) without float32 cancellation near curvature = 0.
+  let k = trackCurve.x;
+  let anchorZ = trackCurve.y;
+  let dz = p.z - anchorZ;
+  let kx = 1.0 + k * p.x;
+  let kz = k * dz;
+  let rad = sqrt(kx * kx + kz * kz);
+  let lat = (p.x * (2.0 + k * p.x) + k * dz * dz) / (rad + 1.0);
+  var arcZ = p.z;
+  if (abs(k) > 1e-4) {
+    arcZ = anchorZ - atan2(-kz, max(kx, 1e-4)) / k;
+  }
+
   // (the ground's pattern is periodic over 520 m: travel arrives wrapped, so it never loses precision)
   let P = 520.0;
-  let ang = (p.z - travel) / P * 6.2831853;
+  let ang = (arcZ - travel) / P * 6.2831853;
   let R = P / 6.2831853;
-  let c = vec3f(p.x, R * cos(ang), R * sin(ang));
-  let ax = abs(p.x);
-  var alb = vec3f(0.012, 0.02, 0.012) * (0.6 + 0.8 * nt_noise3(c * vec3f(0.35, 0.08, 0.08)));
+  let c = vec3f(lat, R * cos(ang), R * sin(ang));
+  let ax = abs(lat);
+  var alb = vec3f(0.014, 0.024, 0.015) * (0.6 + 0.8 * nt_noise3(c * vec3f(0.35, 0.08, 0.08)));
+  var spec = vec3f(0.02);
+  var gloss = 20.0;
   if (ax < 3.0) {
     // ballast, streaked by the speed
-    alb = vec3f(0.024, 0.022, 0.02) * (0.5 + 0.9 * nt_noise3(c * vec3f(9.0, 0.6, 0.6)));
+    alb = vec3f(0.026, 0.025, 0.024) * (0.5 + 0.9 * nt_noise3(c * vec3f(9.0, 0.6, 0.6)));
     if (ax < 1.7) {
-      let sleeper = smoothstep(0.42, 0.5, abs(fract((p.z - travel) / 0.68) - 0.5));
+      let sleeper = smoothstep(0.42, 0.5, abs(fract((arcZ - travel) / 0.68) - 0.5));
       alb = mix(alb, vec3f(0.035, 0.022, 0.014), sleeper);
     }
-    if (abs(ax - 0.95) < 0.04) { alb = vec3f(0.09, 0.09, 0.1); }
+    if (abs(ax - 0.95) < 0.04) { alb = vec3f(0.11, 0.12, 0.14); spec = vec3f(0.65, 0.75, 0.9); gloss = 90.0; }
   }
   let n = vec3f(0.0, 1.0, 0.0);
   let v = normalize(cam - p);
-  var col = alb * vec3f(0.01, 0.014, 0.03);
-  for (var side = -1.0; side <= 1.0; side += 2.0) {
-    let phase = select(lamps.y, lamps.x, side > 0.0);
-    let k0 = floor((p.z - phase) / NT_LAMP_S);
-    for (var j = 0; j < 2; j++) {
-      let L = vec3f(side * NT_LAMP_X, NT_LAMP_Y, phase + (k0 + f32(j)) * NT_LAMP_S);
-      col += nt_point(p, n, v, L, NT_ARC * lamps.z, alb, vec3f(0.02), 20.0);
+  var col = alb * vec3f(0.020, 0.030, 0.055);
+  let md = moon.xyz;
+  if (md.y > 0.02) {
+    let dist = length(p.xz - cam.xz);
+    var treeVis = 1.0;
+    if (dist < 110.0) {
+      // Evaluate forest shadow in curved-track coordinates so shadows hug the curving embankment
+      treeVis = nt_forestTransmittance(vec3f(lat, p.y, arcZ), md, travelLayers, layerX, forestTex, forestSmp);
     }
+    col += nt_one(n, v, md, NT_MOON * 0.22 * moon.w * treeVis, alb, spec, gloss);
   }
   // fading into the dark far off, toward the hills' colour
-  let fade = smoothstep(60.0, 260.0, length(p.xz - cam.xz));
-  return mix(col, vec3f(0.0015, 0.0022, 0.005), fade);
+  let fade = smoothstep(65.0, 260.0, length(p.xz - cam.xz));
+  return mix(col, vec3f(0.0025, 0.004, 0.009), fade);
 }
 `;
 export const groundFn = wgslFn(GROUND, [helpers]);
 
-/** the sky: a deep blue night, stars, a low moon, a line of dark hills */
+/** the sky: a deep moonlit indigo night, stars, a luminous full moon at live `moonSky`, and dark valley ridges */
 const SKY = /* wgsl */ `
-fn nt_sky(dIn: vec3f, t: f32) -> vec3f {
+fn nt_sky(dIn: vec3f, t: f32, moonSky: vec3f) -> vec3f {
   let d = normalize(dIn);
-  var col = mix(vec3f(0.006, 0.01, 0.024), vec3f(0.0012, 0.0022, 0.007), smoothstep(0.0, 0.6, d.y));
+  var col = mix(vec3f(0.011, 0.018, 0.038), vec3f(0.002, 0.004, 0.011), smoothstep(0.0, 0.6, d.y));
   // stars
   let cell = floor(d * 260.0);
   let h = nt_hash13(cell);
@@ -560,24 +654,46 @@ fn nt_sky(dIn: vec3f, t: f32) -> vec3f {
     let tw = 0.6 + 0.4 * sin(t * (1.0 + h * 3.0) + h * 80.0);
     let center = (cell + 0.5) / 260.0;
     let star = smoothstep(0.0035, 0.0, length(d - normalize(center)));
-    col += vec3f(0.8, 0.85, 1.0) * star * tw * (h - 0.9965) * 900.0;
+    col += vec3f(0.8, 0.86, 1.0) * star * tw * (h - 0.9965) * 900.0;
   }
-  // the moon, low ahead on the left, and its glow
-  let moon = normalize(vec3f(-0.55, 0.3, -0.78));
-  let md = dot(d, moon);
-  col += vec3f(0.06, 0.075, 0.11) * pow(max(md, 0.0), 24.0);
-  col += vec3f(1.6, 1.62, 1.55) * smoothstep(0.99955, 0.99975, md);
-  // the hills
+  // the full moon, at live elevation moonSky, with a silver atmospheric corona
+  let md = dot(d, moonSky);
+  col += vec3f(0.028, 0.042, 0.072) * pow(max(md, 0.0), 6.0);
+  col += vec3f(0.11, 0.145, 0.21) * pow(max(md, 0.0), 32.0);
+  let disc = smoothstep(0.99935, 0.99962, md);
+  if (disc > 0.0) {
+    let maria = 0.84 + 0.16 * nt_noise3(d * 55.0);
+    col = mix(col, vec3f(1.95, 2.0, 2.1) * maria, disc);
+  }
+  // distant rolling hills silhouetted against the moonlit mist
   let az = atan2(d.z, d.x);
-  let hill = 0.025 + 0.04 * nt_noise3(vec3f(az * 2.2, 0.0, 0.0)) + 0.018 * nt_noise3(vec3f(az * 9.0, 3.0, 0.0));
-  if (d.y < hill) { col = vec3f(0.0015, 0.0022, 0.005); }
+  let hill = 0.022 + 0.042 * nt_noise3(vec3f(az * 2.2, 0.0, 0.0)) + 0.018 * nt_noise3(vec3f(az * 9.0, 3.0, 0.0));
+  if (d.y < hill) { col = vec3f(0.0025, 0.004, 0.009); }
   return col;
 }
 `;
 export const skyFn = wgslFn(SKY, [helpers]);
 
+/** Emissive glass shade / lantern glow with exact per-fixture independent flicker matching nt_lit. */
+const SHADE_EMIT = /* wgsl */ `
+fn nt_shadeEmit(p: vec3f, gain: f32, warmCol: vec3f, misc: vec4f) -> vec3f {
+  let key = nt_shadeLampKey(p);
+  let flk = nt_lampFlicker(key, misc.x, misc.zw);
+  return warmCol * gain * misc.y * flk;
+}
+`;
+export const shadeEmitFn = wgslFn(SHADE_EMIT, [helpers]);
+
+/** Per-pendant billboard halo brightness matching that pendant's exact independent flicker. */
+const HALO_FLICKER = /* wgsl */ `
+fn nt_haloFlicker(key: vec3f, misc: vec4f) -> f32 {
+  return misc.y * nt_lampFlicker(key, misc.x, misc.zw);
+}
+`;
+export const haloFlickerFn = wgslFn(HALO_FLICKER, [helpers]);
+
 /** the WGSL as written (for checking it outside a browser) */
-export const WGSL = { HELPERS, SURFACE, VOLUME, GROUND, SKY };
+export const WGSL = { HELPERS, SURFACE, VOLUME, GROUND, SKY, SHADE_EMIT, HALO_FLICKER };
 
 /** wgslFn's calls take one object of inputs; this keeps the call sites readable */
 export type NodeCall = (args: Record<string, unknown>) => ReturnType<typeof vec3>;

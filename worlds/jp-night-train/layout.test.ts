@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   BAY, BAYS, BENCH, BODY, CAR_LEN, CAR_PITCH, CARS, DOOR, END_Z, ENTRANCE_Z, ETCHED, LAMP, PLATFORM, SOLIDS, SPAWN, WINDOW, aperture,
-  bayCentre, ceilingAt, glassAt, lampPhases, lampZ, trainCollider, windowVis, type V3,
+  bayCentre, ceilingAt, glassAt, lampPhases, lampZ, moonWindowVis, trainCollider, windowVis, type V3,
 } from './layout';
-import { anchorFromPlayerZ, evaluateTrainMotion, railBumpAt, trackCurvature } from './motion';
+import { anchorFromPlayerZ, evaluateTrainMotion, railBumpAt, trackCurvature, trackHeading } from './motion';
+import {
+  ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, MAX_LAYER_CARDS, fillLayerCardBuffers,
+  forestSilhouettePixels, forestTransmittance, moonDirInRoom, moonSkyForElevation,
+} from './forest';
+import { DEFAULT_TRAIN_CONTROLS, evaluateLampFlicker, getTrainControls, kelvinToLinearRgb, setTrainControls } from './controls';
 
 const R = 0.35;
 const H = 1.8;
@@ -187,9 +192,9 @@ describe('track turns and Podcat-style car jiggle', () => {
   });
 
   it('keeps the player car straight while visibly angling adjacent cars on bends', () => {
-    // At travel = 40 m the track is sweeping left (~6 deg per car).
-    expect(Math.abs(trackCurvature(40) * CAR_PITCH * (180 / Math.PI))).toBeGreaterThan(4);
-    const fromRear = evaluateTrainMotion(40, 5, CAR_PITCH);
+    // Around travel = 300 m the valley line sweeps strongly (~5.8 deg per car, ~11.5 deg across 3 cars).
+    expect(Math.abs(trackCurvature(300) * CAR_PITCH * (180 / Math.PI))).toBeGreaterThan(4);
+    const fromRear = evaluateTrainMotion(300, 5, CAR_PITCH);
     expect(anchorFromPlayerZ(CAR_PITCH)).toBe(1);
     expect(fromRear.cars[2].baseYaw).toBeCloseTo(0, 9);
     expect(fromRear.cars[2].baseX).toBeCloseTo(0, 9);
@@ -203,5 +208,119 @@ describe('track turns and Podcat-style car jiggle', () => {
       if (Math.abs(railBumpAt(s)) > 0.25) { found = true; break; }
     }
     expect(found).toBe(true);
+  });
+});
+
+describe('moonlight through windows, turns, and passing forest foliage', () => {
+  it('swings the moon across both sides of the train along the valley curves', () => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (let s = 0; s <= 1600; s += 10) {
+      const m = moonDirInRoom(trackHeading(s));
+      expect(Math.hypot(m[0], m[1], m[2])).toBeCloseTo(1, 6);
+      minX = Math.min(minX, m[0]);
+      maxX = Math.max(maxX, m[0]);
+    }
+    // Moon shines strongly from the left on right bends and crosses over to the right on left bends.
+    expect(minX).toBeLessThan(-0.7);
+    expect(maxX).toBeGreaterThan(0.5);
+  });
+
+  it('lets broadside moonlight through windows and clips it on piers and grazing turns', () => {
+    const c = bayCentre(3);
+    const leftMoon: V3 = [-0.82, 0.43, -0.38];
+    const grazingMoon: V3 = [-0.02, 0.43, -0.90];
+    // Floor/aisle illuminated diagonally behind a left window bay (ray rakes backward by dz/dx = 0.38/0.82)
+    expect(moonWindowVis([-0.3, 0.4, c + 0.74], leftMoon)).toBeGreaterThan(0.8);
+    // Blocked behind a solid pier and clipped when the train points nearly straight into the moon
+    expect(moonWindowVis([-1.75, 1.2, c + BAY / 2], leftMoon)).toBe(0);
+    expect(moonWindowVis([0, 0.8, c], grazingMoon)).toBe(0);
+  });
+
+  it('breaks up moonlight rhythmically with passing silhouette copses, lacy leaf gaps, and open clearings', () => {
+    const pixels = forestSilhouettePixels();
+    expect(pixels.length).toBe(FOREST_TEX_W * FOREST_TEX_H * 4);
+    const moonLeft: V3 = [-0.82, 0.43, -0.38];
+    const p: V3 = [0, 0.6, 0];
+    let darkCount = 0;
+    let brightCount = 0;
+    let dappleCount = 0;
+    const span = FOREST_LAYERS[0].period;
+    for (let s = 0; s < span; s += 1.0) {
+      const t = forestTransmittance(p, moonLeft, s);
+      expect(t).toBeGreaterThanOrEqual(0);
+      expect(t).toBeLessThanOrEqual(1);
+      if (t < 0.25) darkCount++;
+      else if (t > 0.85) brightCount++;
+      else dappleCount++;
+    }
+    expect(darkCount).toBeGreaterThan(20);
+    expect(brightCount).toBeGreaterThan(20);
+    expect(dappleCount).toBeGreaterThan(10);
+  });
+
+  it('evaluates color temperature, bounded flicker, and dynamic moon elevation cleanly', () => {
+    const candle = kelvinToLinearRgb(1800);
+    const cool = kelvinToLinearRgb(6500);
+    expect(candle[0]).toBeCloseTo(1, 5);
+    expect(candle[2]).toBeLessThan(0.25);
+    expect(cool[2]).toBeGreaterThan(0.95);
+
+    let independentDiff = 0;
+    for (let t = 0; t < 10; t += 0.2) {
+      const fA = evaluateLampFlicker(t, 0.35, 0.85, 0.5, 1.0);
+      const fB = evaluateLampFlicker(t, 0.35, 0.85, 0.5, 7.0);
+      expect(fA).toBeGreaterThanOrEqual(0.35);
+      expect(fA).toBeLessThanOrEqual(0.85);
+      expect(fB).toBeGreaterThanOrEqual(0.35);
+      expect(fB).toBeLessThanOrEqual(0.85);
+      independentDiff = Math.max(independentDiff, Math.abs(fA - fB));
+    }
+    expect(independentDiff).toBeGreaterThan(0.08);
+
+    const lowMoon = moonSkyForElevation(10);
+    const highMoon = moonSkyForElevation(50);
+    expect(Math.hypot(...lowMoon)).toBeCloseTo(1, 6);
+    expect(highMoon[1]).toBeGreaterThan(lowMoon[1] * 3);
+
+    expect(DEFAULT_TRAIN_CONTROLS).toMatchObject({
+      colorTempK: 2700,
+      dimness: 0.84,
+      flickerMin: 0.95,
+      flickerMax: 1,
+      treeDensity: 1,
+      treeDistance: 17.9,
+      moonHeightDeg: 16,
+      moonBeamBrightness: 0.5,
+      treeStyle: 'cross',
+    });
+
+    setTrainControls({ flickerMin: 0.9, flickerMax: 0.4, treeStyle: 'billboarded' });
+    expect(getTrainControls().flickerMax).toBeGreaterThanOrEqual(getTrainControls().flickerMin);
+    expect(getTrainControls().treeStyle).toBe('billboarded');
+    setTrainControls({ ...DEFAULT_TRAIN_CONTROLS });
+  });
+
+  it('packs trunk-pivoted instanced tree cards within layer capacities across densities', () => {
+    for (const layer of FOREST_LAYERS) {
+      const cap = MAX_LAYER_CARDS[layer.id];
+      const pos = new Float32Array(cap * 4);
+      const size = new Float32Array(cap * 4);
+      const tile = new Float32Array(cap * 2);
+      expect(fillLayerCardBuffers(layer, 0, pos, size, tile)).toBe(0);
+      const countDefault = fillLayerCardBuffers(layer, 1, pos, size, tile);
+      const countMax = fillLayerCardBuffers(layer, 2, pos, size, tile);
+      expect(countDefault).toBeGreaterThan(20);
+      expect(countMax).toBeGreaterThan(countDefault);
+      expect(countMax).toBeLessThanOrEqual(cap);
+      for (let i = 0; i < countMax; i++) {
+        expect(tile[i * 2]).toBeGreaterThanOrEqual(0);
+        expect(tile[i * 2]).toBeLessThan(ATLAS_COLS);
+        expect(tile[i * 2 + 1]).toBeGreaterThanOrEqual(0);
+        expect(tile[i * 2 + 1]).toBeLessThan(ATLAS_ROWS);
+        expect(size[i * 4 + 2]).toBeGreaterThan(0.2);
+        expect(size[i * 4 + 2]).toBeLessThan(0.8);
+      }
+    }
   });
 });

@@ -33,17 +33,28 @@ const smoothstep = (a: number, b: number, x: number) => {
 };
 
 /**
- * Track curvature κ(s) in rad/m at rail distance `s` (positive = sweeping left turn, negative = right turn).
- * Alternates between sweeping bends (~6°–7° articulation between adjacent cars) and calmer straightaways.
+ * Track heading θ(s) in radians at rail distance `s` (analytic 3-harmonic valley pass, zero drift).
+ * Sweeps naturally across ~±54° so the moon visibly pivots across the windows and crosses from one side of the
+ * train to the other on long curves, while keeping peak inter-car curvature strictly below ~6° (gangway-safe).
+ */
+export function trackHeading(s: number): number {
+  return -(
+    0.74 * Math.sin(s / 230 + 1.55)
+    + 0.26 * Math.sin(s / 126 + 0.5)
+    + 0.08 * Math.sin(s / 80 + 1.2)
+  );
+}
+
+/**
+ * Exact track curvature κ(s) = dθ/ds in rad/m at rail distance `s` (positive = left turn, negative = right turn).
+ * Peaks around ~±5.9° between adjacent cars (~12° across the 3-car consist).
  */
 export function trackCurvature(s: number): number {
-  // Sweeping left/right bends modulated by slow value noise so curves feel organic (~18-24 s per cycle at 16 m/s).
-  const wave = Math.sin(s / 58 + 0.65) + 0.42 * Math.sin(s / 137 + 2.1);
-  const mod = 0.78 + 0.32 * smoothNoise(s / 140, 11.3);
-  const raw = Math.max(-1, Math.min(1, wave * 0.82 * mod));
-  const mag = Math.max(0, Math.abs(raw) - 0.18) / 0.82;
-  const shaped = Math.sign(raw) * mag * mag * (3 - 2 * mag);
-  return shaped * 0.0054;
+  return -(
+    (0.74 / 230) * Math.cos(s / 230 + 1.55)
+    + (0.26 / 126) * Math.cos(s / 126 + 0.5)
+    + (0.08 / 80) * Math.cos(s / 80 + 1.2)
+  );
 }
 
 /** Deterministic spatial rail-joint / switch bump at rail distance `s`, with Podcat's damped-rebound envelope. */
@@ -118,6 +129,8 @@ export interface GangwayPose {
 export interface TrainMotionFrame {
   cars: [CarPose, CarPose, CarPose]; // ordered [-1, 0, +1] matching CARS
   gangways: [GangwayPose, GangwayPose]; // ordered [-1, +1]
+  /** Active car world heading (rad), exact integral of curvature so sky & moon stay locked to the track. */
+  heading: number;
   /** Active car curvature (rad/m), useful for banking or outside track curving. */
   curvature: number;
   /** Smooth anchor parameter u in [-1, +1]. */
@@ -241,6 +254,7 @@ export function evaluateTrainMotion(travel: number, elapsed: number, playerZ: nu
   return {
     cars,
     gangways,
+    heading: trackHeading(activeS),
     curvature: trackCurvature(activeS),
     anchorU,
   };

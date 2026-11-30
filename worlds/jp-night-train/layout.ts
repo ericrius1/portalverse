@@ -134,6 +134,30 @@ export function windowVis(p: V3, L: V3): number {
   return vis;
 }
 
+/**
+ * Directional moonlight visibility through the carriage side windows (0..1): intersects ray `p + t * moonDir`
+ * against both inner and outer wall faces so the 14 cm reveal naturally narrows & clips beams during track turns.
+ */
+export function moonWindowVis(p: Readonly<V3>, moonDir: Readonly<V3>): number {
+  const inside = Math.abs(p[0]) < BODY.halfW + LIGHT_BOUNDARY_PAD && Math.abs(p[2]) < END_Z && p[1] < BODY.ceiling + LIGHT_BOUNDARY_PAD;
+  if (!inside) return 1;
+  if (p[1] > WINDOW.head + 0.08) return 0;
+  if (Math.abs(moonDir[0]) < 0.04 || moonDir[1] <= 0.02) return 0;
+  const s = Math.sign(moonDir[0]);
+  const invMx = 1 / moonDir[0];
+  let vis = 1;
+  for (const wx of [BODY.halfW, BODY.outerW]) {
+    const t = (s * wx - p[0]) * invMx;
+    if (t <= 0) return 0;
+    const qy = p[1] + moonDir[1] * t;
+    const qz = p[2] + moonDir[2] * t;
+    vis *= aperture(qz, qy, 0.012 + t * 0.014);
+    if (vis <= 0) return 0;
+    if (wx === BODY.halfW) vis *= glassAt(qy);
+  }
+  return vis;
+}
+
 /** where lamp k on a side (+1 right, -1 left) is after the train has run `travel` metres (lamps slide toward +z) */
 export function lampZ(side: number, k: number, travel: number): number {
   const offset = side > 0 ? 0 : LAMP.spacing / 2;

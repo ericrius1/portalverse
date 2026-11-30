@@ -2,6 +2,28 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## The Lamplight Limited: directional moonlight, curved rails & flat parallax silhouette forest (2026-11-29)
+
+### Added
+
+- **Selectable Plane / Cross (`+`) / Billboarded vector silhouette trees (`worlds/jp-night-train/trees-atlas.png`, `forest.ts`, `shaders.ts`, `index.ts`, `CREDITS.md`):**
+  - Replaced trackside arc streetlamps and 3D tree cones with three mipmapped parallax layers of instanced vector tree silhouettes (3 draw calls total) curving smoothly along the valley arc with pure ink-black near silhouettes fading to misty midnight indigo at distance (zero underside glare).
+  - Extracted 12 crisp northern-forest silhouettes (4 feathery spruces, 4 airy woodland pines, 4 ultra-lacy broadleaf oaks; omitting savanna acacias) from vector artwork into a `1536×1152` transparent sprite atlas (`trees-atlas.png`, `290 KiB`, credited in `CREDITS.md`), measured each tree's exact horizontal trunk center (`trunkU`), and built a 2-quad instanced shader switching instantaneously between **Plane** (flat track-parallel cards), **Cross +** (two perpendicular quads intersecting cleanly at each tree's trunk with seeded 90°-symmetric yaw and mirrored second plane), and **Billboard** (cylindrical Y-axis camera-facing cards).
+  - Kept the synchronized `4096×256` RGBA8 silhouette curtain (`R/G/B` = Layers 0/1/2) stamped from the exact same seeded copse placements so `nt_surface` / `nt_volume` / `nt_ground` cast matching leaf-gap moonlight pinholes into the carriage (`2` hardware-bilinear fetches per step).
+- **Independent per-fixture cabin lamp flicker & plaque removal (`worlds/jp-night-train/shaders.ts`, `index.ts`, `controls.ts`):**
+  - Replaced global cabin flicker with deterministic per-fixture WGSL flicker (`nt_lampFlicker` + `nt_shadeLampKey`, `shadeEmitFn`, `haloFlickerFn`) so all 24 ceiling pendants, 54 wall sconces, 2 gangway lamps, and 4 platform lanterns flicker independently with their shades, additive halos, and cast surface pools locked 1:1 (using smoothly faded two-pier sconce and three-bay pendant windows for seam-free lighting).
+  - Removed the interior car-name plaques (`VESPER`, `AURORA`, `SELENE`) and exterior train-name boards (`THE LAMPLIGHT LIMITED`) from the cars.
+- **Live Lamplight Controls tuning panel (`worlds/jp-night-train/controls.ts`, `forest.ts`, `shaders.ts`, `index.ts`):**
+  - Added a collapsible brass-and-obsidian floating control panel (active room only, persisted in `localStorage`, with Reset and Copy JSON) exposing real-time sliders for **Color temp** (`2700 K` default, `1800–6500 K`), **Dimness** (`84%` default, `0–100%`), **Flicker min/max** (`95–100%` default), **Tree density** (`100%` default, `0–200%`), **Tree distance** (`17.9 m` default, `3.5–24.0 m`), **Moon height** (`16.0°` default, `6–60°`), **Beam brightness** (`50%` default, `0–300%`), plus a **Plane / Cross + / Billboard** radio selector (`Cross +` default).
+- **Analytic zero-drift valley heading & curved ground rails (`worlds/jp-night-train/motion.ts`, `shaders.ts`):**
+  - Replaced noise-integrated curvature with an exact 3-harmonic analytic heading `trackHeading(s)` and derivative `trackCurvature(s)` (`±54°` heading sweep while capping inter-car articulation below `~6°`), transforming `moonDirInRoom(motion.heading)` into each articulated car's local frame (`carMoonNode`) so moonbeams pivot diagonally down the aisle, tilt with suspension roll, narrow through window reveals, and cross over to the opposite windows on sweeping bends.
+  - Bent `nt_ground`'s ballast, wooden sleepers, and steel rails along the exact same circular arc (`trackCurve = (curvature, anchorZ)`) using a cancellation-free algebraic radius identity so rails sweep smoothly away ahead and behind the observation platforms.
+
+### Design & engineering decisions
+
+- **Trunk-pivoted instanced vector trees + shared `4096×256` shadow curtain:** rendering outside trees directly from the mipmapped `trees-atlas.png` (`3` instanced draw calls across all 3 layers) keeps oak leaf gaps 2–3× sharper up close, eliminates distant shimmer, and lets the user toggle `Plane`, `Cross +`, and `Billboard` with one GPU uniform while sharing exact placements with the `4096×256` moonlight shadow curtain (`~108 fps` GPU @ `2880×1514`, `~88 fps` @ MBP 16" Retina, `~60 fps` @ 5K, `1` depth copy, `0` WebGPU errors).
+- **Coprime parallax periods (`240 m / 340 m / 460 m`) + right-side phase offsets:** prevents noticeable visual repetition and avoids mirrored left/right silhouettes while keeping `~5.8 cm/px` horizontal resolution on the near leaf layer so tiny oak leaf gaps survive into the volumetric shafts.
+
 ## The Lamplight Limited: sparse lights, camera bounds, track curves/jiggle & Z-fighting cleanup (2026-11-29)
 
 ### Added
