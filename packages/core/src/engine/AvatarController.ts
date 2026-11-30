@@ -114,6 +114,8 @@ const GROUND_SNAP = 0.3;
 /** The player's size against a room's walls and columns (RoomCollider). */
 const AVATAR_RADIUS = 0.35;
 const AVATAR_HEIGHT = 1.8;
+/** Clearance around a 3rd-person chase camera when clipped against a room's collider. */
+const CAMERA_COLLIDE_RADIUS = 0.24;
 /** How far from a room's middle a player can wander unless the room says otherwise. */
 const DEFAULT_WALK_BOUNDS: WalkBounds = { minX: -95, maxX: 95, minZ: -95, maxZ: 95 };
 const JUMP_HOLD_FROM = 0.06;
@@ -148,6 +150,7 @@ export class AvatarController {
   private virtualBoost = false;
   private virtualJumpHeld = false;
   private touchLookHandledExternally = false;
+  private heldView?: { look: (yawDelta: number, pitchDelta: number) => void; release: () => void };
   private chaseLift = 0;
   private lookTurn?: { yaw: number; pitch: number; dyaw: number; dpitch: number; initialLift: number; start: number; duration: number };
   private activeDragPointerId: number | null = null;
@@ -294,13 +297,49 @@ export class AvatarController {
     this.virtualJumpHeld = held;
   }
 
+  holdPosition(
+    position: Vec3Tuple, yaw: number, look: (yawDelta: number, pitchDelta: number) => void, onRelease?: () => void,
+  ): () => void {
+    this.heldView?.release();
+    const previous = { position: this.position.clone(), yaw: this.yaw, pitch: this.pitch, facing: this.facingYaw };
+    this.lookTurn = undefined;
+    this.keys.clear();
+    this.clearVirtualInputs();
+    this.resetPlatformerTimers();
+    this.stride.set(0, 0);
+    this.position.fromArray(position);
+    this.yaw = this.facingYaw = yaw;
+    this.skipMotionSample = true;
+    const release = () => {
+      if (this.heldView?.release !== release) return;
+      this.heldView = undefined;
+      this.position.copy(previous.position);
+      this.yaw = previous.yaw;
+      this.pitch = previous.pitch;
+      this.facingYaw = previous.facing;
+      this.skipMotionSample = true;
+      this.snapCameraToTarget();
+      onRelease?.();
+    };
+    this.heldView = { look, release };
+    return release;
+  }
+
   /** Apply camera look delta from dedicated multi-touch look pad (pixels). */
   applyLookDelta(dx: number, dy: number, sensitivity = 0.0046): void {
     if (this.inputLocked) return;
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    if (dx || dy) this.lookTurn = undefined;
-    this.yaw -= dx * sensitivity;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sensitivity, -1.32, 1.15);
+    this.rotateLook(-dx * sensitivity, -dy * sensitivity, -1.32, 1.15);
+  }
+
+  private rotateLook(yawDelta: number, pitchDelta: number, minPitch: number, maxPitch: number): void {
+    if (this.heldView) {
+      this.heldView.look(yawDelta, pitchDelta);
+      return;
+    }
+    if (yawDelta || pitchDelta) this.lookTurn = undefined;
+    this.yaw += yawDelta;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + pitchDelta, minPitch, maxPitch);
   }
 
   /** One short eased turn along the shortest yaw arc. Mouse or touch look takes over immediately. */
@@ -559,6 +598,7 @@ export class AvatarController {
   }
 
   applySpawn(spawn: SpawnPoint): void {
+    this.heldView?.release();
     this.lookTurn = undefined;
     this.chaseLift = 0;
     this.position.set(spawn.position[0], spawn.position[1], spawn.position[2]);
@@ -592,12 +632,19 @@ export class AvatarController {
       this.camera.lookAt(lookX, lookY, lookZ);
     } else {
       const camDist = this.isFlying ? 7.2 : 5.6;
-      const camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
-      const camY = Math.max(
+      let camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camY = Math.max(
         this.sampleSurfaceHeight(this.position.x, this.position.z) + 0.65,
         eyeY - Math.sin(this.pitch) * camDist + 1.15,
       );
-      const camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      if (this.collider?.clipCamera) {
+        [camX, camY, camZ] = this.collider.clipCamera(
+          [this.position.x, eyeY, this.position.z],
+          [camX, camY, camZ],
+          CAMERA_COLLIDE_RADIUS,
+        );
+      }
       this.camera.position.set(camX, camY, camZ);
       const lookAhead = this.isFlying ? 12 : 4;
       this.camera.lookAt(
@@ -643,6 +690,7 @@ export class AvatarController {
   }
 
   toggleFlight(): void {
+    if (this.heldView) return;
     if (this.isFlying) {
       this.setFlying(false);
     } else {
@@ -692,7 +740,7 @@ export class AvatarController {
   }
 
   private triggerJumpOrFly(): void {
-    if (this.isFlying) return;
+    if (this.isFlying || this.heldView) return;
     const air = !this.onGround || this.velocityY > 0.1;
     // Pressing Space again while airborne off a jump launches straight into flight (Earth repo feel).
     if (air && this.jumpedInAir) {
@@ -712,7 +760,7 @@ export class AvatarController {
 
   updateCameraVisibility(): void {
     const horizontalDistance = Math.hypot(this.camera.position.x - this.position.x, this.camera.position.z - this.position.z);
-    this.localRig.group.visible = !this.firstPerson && horizontalDistance > 0.55;
+    this.localRig.group.visible = !this.heldView && !this.firstPerson && horizontalDistance > 0.55;
   }
 
   setFirstPerson(firstPerson: boolean): void {
@@ -891,7 +939,7 @@ export class AvatarController {
       this.resetPlatformerTimers();
     }
 
-    if (!inputLocked) {
+    if (!inputLocked && !this.heldView) {
       const keyForward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
         (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
       const keyStrafe = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
@@ -1156,14 +1204,29 @@ export class AvatarController {
       this.camera.lookAt(lookX, lookY, lookZ);
     } else {
       const camDist = this.isFlying ? 7.2 : 5.6;
-      const camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
-      const camY = Math.max(
+      let camX = this.position.x + Math.sin(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camY = Math.max(
         this.sampleSurfaceHeight(this.position.x, this.position.z) + 0.65,
         eyeY - Math.sin(this.pitch) * camDist + 1.15,
       );
-      const camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      let camZ = this.position.z + Math.cos(this.yaw) * Math.cos(this.pitch) * camDist;
+      if (this.collider?.clipCamera) {
+        [camX, camY, camZ] = this.collider.clipCamera(
+          [this.position.x, eyeY, this.position.z],
+          [camX, camY, camZ],
+          CAMERA_COLLIDE_RADIUS,
+        );
+      }
       this.desiredCamPos.set(camX, camY, camZ);
       this.camera.position.lerp(this.desiredCamPos, 1 - Math.exp(-12 * clampedDt));
+      if (this.collider?.clipCamera) {
+        const [cx, cy, cz] = this.collider.clipCamera(
+          [this.position.x, eyeY, this.position.z],
+          [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+          CAMERA_COLLIDE_RADIUS,
+        );
+        this.camera.position.set(cx, cy, cz);
+      }
       const lookAhead = this.isFlying ? 12 : 4;
       this.chaseLookTarget.set(
         this.position.x - Math.sin(this.yaw) * lookAhead,
@@ -1279,7 +1342,7 @@ export class AvatarController {
   }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    if (this.inputLocked) return;
+    if (this.inputLocked || this.heldView) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
       return;
     }
@@ -1333,9 +1396,7 @@ export class AvatarController {
       const dy = e.movementY;
       // Ignore occasional browser focus-change spikes in pointer lock deltas.
       if (Math.abs(dx) > 250 || Math.abs(dy) > 250) return;
-      if (dx || dy) this.lookTurn = undefined;
-      this.yaw -= dx * 0.0022;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0022, -1.38, 1.38);
+      this.rotateLook(-dx * 0.0022, -dy * 0.0022, -1.38, 1.38);
       return;
     }
     if (!this.isDraggingLook) return;
@@ -1348,9 +1409,7 @@ export class AvatarController {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
 
-    if (dx || dy) this.lookTurn = undefined;
-    this.yaw -= dx * 0.0055;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0045, -1.32, 1.15);
+    this.rotateLook(-dx * 0.0055, -dy * 0.0045, -1.32, 1.15);
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {

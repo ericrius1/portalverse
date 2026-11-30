@@ -2,6 +2,162 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## A lighter neighbor for The Lamplight Limited (2026-11-29)
+
+### Changed
+
+- Swapped Golden Cloud Observatory and The Singing Dunes in the catalog. The train now connects to the Observatory and Coral Reef Walk. The Dunes connect to the Amber Warp Room and Ember Havens.
+
+### Design & engineering decisions
+
+- This swap moves the Dunes outside the train's two-room preload range. Looking through the rear carriage door from the same spot in local Chrome WebGPU at 1280 × 577, 100 warmed frames measured 19.0 ms median with the Dunes and 12.4 ms with the Observatory, timed through GPU completion.
+
+## The Lamplight Limited end-car doorways (2026-11-29)
+
+### Changed
+
+- The entrance and exit fill the brass-framed doors at the two ends of the train. Their windows and crossing triggers follow each carriage through bends, pitch, and suspension roll. Arrivals step into the saloon, and the observation decks stay outside the walkable route.
+
+### Design & engineering decisions
+
+- A third-person traveller transfers when their feet cross the sill. The chase camera can trail inside the car without requiring extra walking space on the deck. Incoming travellers land in the aisle so the wider openings in neighboring rooms can feed the narrow train doors.
+
+## The Lamplight Limited rejoins the room loop (2026-11-29)
+
+### Changed
+
+- Restored the entrance and exit portals on the observation platforms. Both ends use the catalog route and preload their neighboring rooms.
+- Deactivated the Lamplight tuning panel and exterior orbit controls. The room opens with the selected interior preset and still offers the contextual window-seat prompts.
+
+### Design & engineering decisions
+
+- The train already had a place in the catalog. Removing its standalone override reconnects it as the route changes. A single source flag preserves the tuning tools and their saved settings for future editing.
+
+## The Lamplight Limited window seats and forest depth (2026-11-29)
+
+### Added
+
+- Point at a nearby bench or table and press E to sit by its window. The eye follows the carriage as it sways. Pan through 180° or tilt down toward the upholstery, then press E again to return to the aisle.
+
+### Changed
+
+- New visits without saved settings and the Reset button use the 3500 K cabin preset with 55% billboard forest density, a 320 m range and 36% mist.
+
+### Fixed
+
+- Foreground foliage now occludes distant, mist-lit trees even when both trees belong to the same instanced draw.
+
+### Design & engineering decisions
+
+- Tree pixels write depth according to their atlas coverage. This keeps gaps between branches open and preserves the fade at the edge of the forest without sorting every tree as the train moves.
+- Each window view starts facing the scenery. Its pan extends into the carriage so the player can look back at the table and seat. Selecting a table chooses the facing bench closest along the aisle.
+
+## The Lamplight Limited: warp-room starfield sky, forested horizon ridge, unified terrain fog & external camera (2026-11-29)
+
+### Added
+
+- **Warp-room pixel-sharp starfield sky + forested distant ridge (`worlds/jp-night-train/sky.ts`, `forest.ts`, `index.ts`):**
+  - Replaced the blocky procedural grid stars with the warp room's exact screen-pixel Gaussian cube-sphere starfield (`deepSky.ts`: 3 magnitude layers, Mitchell Charity blackbody star tints, subtle Milky Way home band & dark dust rift, and sparse distant galaxies — without the giant spinning foreground galaxy), rotating smoothly with valley heading while preserving the live full moon, silver atmospheric corona, and Early-Z rejection behind train geometry.
+  - Stamped a seamless 360° mountain-ridge woodland silhouette from `trees-atlas.png` into the unused alpha channel (`forestTex.a`, zero extra GPU textures) and sampled it along the crest of the rolling valley ridge so silhouetted spruces, woodland pines, and oaks crown the horizon ahead under the moon and stars.
+- **External train camera views (`worlds/jp-night-train/controls.ts`, `index.ts`):**
+  - Added a **Camera** radio selector (`Inside`, `Exterior`, `Ahead`) to **Lamplight Controls** with left-drag 360° orbit (up to near top-down) and scroll-wheel zoom (`9–65 m`) directly over the canvas without modifying shared engine code.
+- **Terrain lighting, unified mist & controllable tree spawn range (`worlds/jp-night-train/shaders.ts`, `forest.ts`, `controls.ts`, `index.ts`):**
+  - Added **Terrain** light (`0–300%`, scaling moonlit grass/ballast/sleeper/rail bounce + warm golden carriage window spill beside the 3 cars), **Mist** (`0–100%`, unified atmospheric horizon mist), and **Spawn range** (`80–320 m`, tiling all 3 instanced tree layers out to `±320 m` with vertex culling and smooth outer fade).
+  - Repacked **Lamplight Controls** into a compact 2-column brass-and-obsidian panel (`11` sliders + `2` radio rows) sitting cleanly above Chat with zero scrollbar.
+
+### Fixed
+
+- **Eliminated light-colored background trees floating over darker ground (`worlds/jp-night-train/forest.ts`, `index.ts`, `shaders.ts`, `sky.ts`):**
+  - Replaced hardcoded bright Layer 1/2 tint colors with a single dark ink silhouette base blended into the exact same distance-based `fogCol` shared by `nt_ground`, instanced trees, and the distant ridge, guaranteeing background trees never read lighter than the terrain beneath them.
+- **Fixed horizon ridge aspect ratio & ground blackout on head-on moon crossings (`worlds/jp-night-train/forest.ts`, `sky.ts`, `shaders.ts`):**
+  - Locked `RIDGE_PERIOD` to `RIDGE_WRAPS` and `RIDGE_ANG_H` so horizon ridge pines and oaks render at exact `1:1` aspect instead of stretching horizontally.
+  - Changed `nt_forestTransmittance`'s near-zero `moonDir.x` guard from returning `0.0` to `1.0` (`< 1e-4`), fixing the sudden multi-second valley ground blackout whenever a bend pointed the train straight toward the moon.
+
+## The Lamplight Limited: directional moonlight, curved rails & flat parallax silhouette forest (2026-11-29)
+
+### Added
+
+- **Selectable Plane / Cross (`+`) / Billboarded vector silhouette trees (`worlds/jp-night-train/trees-atlas.png`, `forest.ts`, `shaders.ts`, `index.ts`, `CREDITS.md`):**
+  - Replaced trackside arc streetlamps and 3D tree cones with three mipmapped parallax layers of instanced vector tree silhouettes (3 draw calls total) curving smoothly along the valley arc with pure ink-black near silhouettes fading to misty midnight indigo at distance (zero underside glare).
+  - Extracted 12 crisp northern-forest silhouettes (4 feathery spruces, 4 airy woodland pines, 4 ultra-lacy broadleaf oaks; omitting savanna acacias) from vector artwork into a `1536×1152` transparent sprite atlas (`trees-atlas.png`, `290 KiB`, credited in `CREDITS.md`), measured each tree's exact horizontal trunk center (`trunkU`), and built a 2-quad instanced shader switching instantaneously between **Plane** (flat track-parallel cards), **Cross +** (two perpendicular quads intersecting cleanly at each tree's trunk with seeded 90°-symmetric yaw and mirrored second plane), and **Billboard** (cylindrical Y-axis camera-facing cards).
+  - Kept the synchronized `4096×256` RGBA8 silhouette curtain (`R/G/B` = Layers 0/1/2) stamped from the exact same seeded copse placements so `nt_surface` / `nt_volume` / `nt_ground` cast matching leaf-gap moonlight pinholes into the carriage (`2` hardware-bilinear fetches per step).
+- **Independent per-fixture cabin lamp flicker & plaque removal (`worlds/jp-night-train/shaders.ts`, `index.ts`, `controls.ts`):**
+  - Replaced global cabin flicker with deterministic per-fixture WGSL flicker (`nt_lampFlicker` + `nt_shadeLampKey`, `shadeEmitFn`, `haloFlickerFn`) so all 24 ceiling pendants, 54 wall sconces, 2 gangway lamps, and 4 platform lanterns flicker independently with their shades, additive halos, and cast surface pools locked 1:1 (using smoothly faded two-pier sconce and three-bay pendant windows for seam-free lighting).
+  - Removed the interior car-name plaques (`VESPER`, `AURORA`, `SELENE`) and exterior train-name boards (`THE LAMPLIGHT LIMITED`) from the cars.
+- **Live Lamplight Controls tuning panel (`worlds/jp-night-train/controls.ts`, `forest.ts`, `shaders.ts`, `index.ts`):**
+  - Added a collapsible brass-and-obsidian floating control panel (active room only, persisted in `localStorage`, with Reset and Copy JSON) exposing real-time sliders for **Color temp** (`2700 K` default, `1800–6500 K`), **Dimness** (`84%` default, `0–100%`), **Flicker min/max** (`95–100%` default), **Tree density** (`100%` default, `0–200%`), **Tree distance** (`17.9 m` default, `3.5–24.0 m`), **Moon height** (`16.0°` default, `6–60°`), **Beam brightness** (`50%` default, `0–300%`), plus a **Plane / Cross + / Billboard** radio selector (`Cross +` default).
+- **Analytic zero-drift valley heading & curved ground rails (`worlds/jp-night-train/motion.ts`, `shaders.ts`):**
+  - Replaced noise-integrated curvature with an exact 3-harmonic analytic heading `trackHeading(s)` and derivative `trackCurvature(s)` (`±54°` heading sweep while capping inter-car articulation below `~6°`), transforming `moonDirInRoom(motion.heading)` into each articulated car's local frame (`carMoonNode`) so moonbeams pivot diagonally down the aisle, tilt with suspension roll, narrow through window reveals, and cross over to the opposite windows on sweeping bends.
+  - Bent `nt_ground`'s ballast, wooden sleepers, and steel rails along the exact same circular arc (`trackCurve = (curvature, anchorZ)`) using a cancellation-free algebraic radius identity so rails sweep smoothly away ahead and behind the observation platforms.
+
+### Design & engineering decisions
+
+- **Trunk-pivoted instanced vector trees + shared `4096×256` shadow curtain:** rendering outside trees directly from the mipmapped `trees-atlas.png` (`3` instanced draw calls across all 3 layers) keeps oak leaf gaps 2–3× sharper up close, eliminates distant shimmer, and lets the user toggle `Plane`, `Cross +`, and `Billboard` with one GPU uniform while sharing exact placements with the `4096×256` moonlight shadow curtain (`~108 fps` GPU @ `2880×1514`, `~88 fps` @ MBP 16" Retina, `~60 fps` @ 5K, `1` depth copy, `0` WebGPU errors).
+- **Coprime parallax periods (`240 m / 340 m / 460 m`) + right-side phase offsets:** prevents noticeable visual repetition and avoids mirrored left/right silhouettes while keeping `~5.8 cm/px` horizontal resolution on the near leaf layer so tiny oak leaf gaps survive into the volumetric shafts.
+
+## The Lamplight Limited: sparse lights, camera bounds, track curves/jiggle & Z-fighting cleanup (2026-11-29)
+
+### Added
+
+- **Articulated track curves and Podcat-style traveling-wave car jiggle** (`worlds/jp-night-train/motion.ts`, `geometry.ts`, `index.ts`, `shaders.ts`):
+  - Replaced the single rigid 3-car merged mesh with three individually articulated saloon cars (`VESPER`, `AURORA`, `SELENE`) and two articulated leather gangways sharing one compiled set of materials and geometries (using per-object `carZNode` and `modelWorldMatrixInverse` so wood grain, lighting, pendant halos, and volumetric haze move rigidly with each car).
+  - Sweeping countryside curves bend up to ~7° between adjacent cars (~14° across the 3-car consist) alternating with calm straightaways, anchored smoothly to the player's current car and pivoting around the gangway coupler during crossings so you visibly see the next car angling away down the aisle while the player's car stays aligned with the collider.
+  - Multi-layer suspension motion modeled after the Podcat train rig: slow quintic-noise lateral/vertical sway, subtle trackside rattle, and spatial rail-joint bumps (`sin(age * 17) * exp(-age * 4) * (1 - exp(-age * 20))`) propagating front-to-rear down the consist at `16 m/s` with out-of-phase bogie pitch and body roll.
+  - Exterior sky (`moon`, stars, hills) counter-rotates with integrated world heading, and trackside lamp posts track the curved line.
+- **3rd-person camera hitbox bounds** (`packages/core/src/types.ts`, `packages/core/src/engine/AvatarController.ts`, `worlds/jp-night-train/layout.ts`):
+  - Added optional `clipCamera(from, to, radius)` on `RoomCollider` and wired it into `AvatarController` (both pre-lerp and post-lerp, plus snap) with a `0.24 m` probe radius so the chase camera stays inside narrow interiors without penetrating walls on quick turns.
+  - Implemented analytic ray-vs-AABB clipping in `trainCollider` against verticalized benches (`1.38 m`), tables (`0.74 m`), walls, end walls, gangway bellows, doorway headers (`> 2.32 m`), and the coved/clerestory ceiling envelope.
+
+### Changed
+
+- **Sparser, moodier passing trackside lights** (`worlds/jp-night-train/layout.ts`, `index.ts`): widened `LAMP.spacing` from `34 m` to `190 m` (~6 s alternating side cadence, ~12 s per side at `16 m/s`, `LAMP_POSTS = 2` per side) with a brief initial sweep on entry (`travel = 18`) so the carriage feels like an isolated night express rather than a lit highway.
+- **Removed table lamps** (`worlds/jp-night-train/geometry.ts`, `shaders.ts`, `index.ts`): cleared the silk-shaded lamp meshes (`shadeSilk`) off every window table and removed their per-pixel `nt_point` light pass so tables stay uncluttered and interior shading skips two point lights per fragment.
+
+### Fixed
+
+- **Eliminated all coplanar Z-fighting across the train geometry** (`worlds/jp-night-train/geometry.ts`, `index.ts`): ran an automated coplanar-triangle audit across all 88,670 triangles of the consist (`88 → 0` overlap groups), fixing side-wall vs. end-wall corner overlaps (`wall` trimmed to `±CAR_LEN/2`), doorway brass frame jambs/lintel vs. wood cutout (door hole cut `6 mm` oversize behind the brass casing), outer roof skin vs. end-wall bulkhead (`ROOF_SKIN` offset `6 mm` proud), window sills vs. reveals, curtain pelmets vs. window rings/drapes, back-to-back bench top rails and seat backs between bays, table brass edge trim and pedestal legs, platform railing/corner posts, lamp-post base caps, gangway fall-plate threshold height (`12 mm` solid plate), and interior/exterior name plaque standoff (`10 mm`).
+
+### Design & engineering decisions
+
+- **Player-anchored rigid polyline:** anchoring the articulated consist to the player's current car (interpolating smoothly across gangways) lets `trainCollider` and `AvatarController` remain exact in room coordinates with zero walk-drifting, while making adjacent cars visibly swing, roll, and bounce out-of-phase through the doorways.
+- **Opt-in `clipCamera` on `RoomCollider`:** kept camera clipping opt-in per room rather than clamping to `WalkBounds` globally so open rooms that rely on the chase camera trailing past portal planes (`z = ±36.25`) stay unaffected.
+- **Zero extra depth copies or pipeline bloat:** all three car volume boxes share one `volumeMat` and one `viewportDepthTexture` node (`copies: 1`, `84` draws total), keeping Chrome WebGPU locked at `60.0 fps` (`3.8 ms` GPU @ `2880×1514`, `5.7 ms` @ MBP 16" Retina, `9.5 ms` @ 5K).
+
+## The Lamplight Limited: volumetric performance pass & standalone mode (2026-11-29)
+
+### Changed
+
+- **Overhauled `jp-night-train`'s volumetric haze, lighting, and geometry for locked 60+ FPS even on 5K Retina displays** (`worlds/jp-night-train/shaders.ts`, `index.ts`, `geometry.ts`, `PERFORMANCE_REVIEW.md`):
+  - Trimmed the volumetric haze bounding box to `y <= 2.30 m` (above the `2.18 m` window head, downward shafts from the `3.9 m` lamps cannot exist), replaced blind 32-step full-corridor marching with lamp-slab-targeted adaptive marching (`8–14` steps strictly inside each overlapping lamp's `±13.5 m` Z-slab), gated `nt_noise3` strictly inside `if (vis > 0.0)`, added a fast inner-wall `qy` early-out before `nt_windowVis`, and reconstructed NDC from `viewportUV` instead of two per-fragment `mat4 × vec4` multiplies.
+  - Replaced the 24-pendant `48 × atan()` per-pixel loop in `nt_volume` with 1 instanced draw of 24 soft additive billboard halos (`SpriteNodeMaterial` + `InstancedBufferAttribute`).
+  - Fixed negative-determinant triangle winding in `Builder.add` and oriented `sweep()` / bellows profiles so solid train meshes use `THREE.FrontSide` (keeping `DoubleSide` only for thin single-sided curtains, glass, and open shades); lowered `rbox` bevel segments (`2 → 1`) and fixture tessellation (`186k → 137k` tris); moved `sky` after opaque geometry (`renderOrder = 2`) for Early-Z rejection; instanced the 12 trackside lamp posts and halos (`36 → 3` draws) with a lightweight exterior iron shader; and gated `nt_windowVis` in `nt_lit` behind backface and window-height checks.
+- **Disabled entrance/exit route portals on `jp-night-train` for now** via a new `ctx.disableRouteGates()` opt-out (`packages/core/src/types.ts`, `packages/core/src/engine/RoomInstance.ts`, `packages/core/src/engine/PortalPreviews.ts`, `packages/core/src/__tests__/roomPortals.test.ts`) so iterating on the night train stays isolated without rendering or preloading neighboring worlds.
+
+### Design & engineering decisions
+
+- **Measured on real Chrome WebGPU (Apple Silicon Metal 3) before and after** (`worlds/jp-night-train/PERFORMANCE_REVIEW.md`): GPU-synced timings showed `viewportDepthTexture`'s depth copy + pass split cost `< 1 ms`, while `nt_volume`'s unconditional 32-step `nt_noise3` and 48-`atan()` pendant loop consumed `+27 ms` at `2880×1514` and `+70 ms` at `5120×2880` (5K), pushing big Retina viewports down to ~10–15 FPS when combined with live neighbor portals (`eric-singing-dunes`, `jp-reef`).
+- **Lamp-slab targeting solved both speed and close-range shaft grain** without needing a separate half-res render target yet: concentrating `8–14` steps strictly inside illuminated Z-slabs cut main-scene GPU wall time from `35.0 ms → 6.0 ms` (`~167 fps`) at `2880×1514`, `48.5 ms → 7.2 ms` (`~139 fps`) at MBP 16" Retina (`3456×2234`), and `80.3 ms → 8.7 ms` (`~115 fps`) at 5K (`5120×2880`), locking full-app `rAF` at `60.0 fps` (`44` draws vs `352`).
+- **Opt-out `disableRouteGates()` over `inRotation: false`:** keeping `jp-night-train` in `sessionCatalog` preserves direct `?world=jp-night-train` deep links and circuit tests while suppressing portal mounting and neighbor preloads with a single removable line in `worlds/jp-night-train/index.ts`.
+
+## The Lamplight Limited: a night express with passing light (2026-11-29)
+
+### Added
+
+- **A new room, `jp-night-train`** ("The Lamplight Limited", JP's, designed by Claude; `worlds/jp-night-train/`, appended to `registry.json`). A steam-age luxury express on a night run: three open saloon cars (VESPER, AURORA, SELENE) coupled by leather gangways, with an observation platform at each end where the portals stand. Bays of deep-buttoned claret velvet benches face each other down both sides of a clear carpeted aisle, a mahogany table and silk-shaded lamp at every window; figured mahogany panelling with satinwood inlays, brass luggage racks, sconces and door frames, tied-back gold drapes, linen antimacassars, a coved ivory ceiling with a gilt-lined clerestory and an alabaster pendant over each bay. Outside: a quiet night of dark fields, low hills, a moon and stars, and the line's arc lamps sliding past.
+- **Passing lamps light the carriage through its windows** (`shaders.ts`): their window-shaped pools and glints sweep over the velvet, the floor and the brass, and their shafts sweep through the carriage's haze.
+- Tests (`layout.test.ts`) for the walk from portal to portal, the collider (benches, tables, end walls, platforms; sub-stepped so a long step can't pass through), and the window light: through a window abreast, stopped by piers and gangways, cut by the transom and the wall's depth at a glancing angle, flashing on and off across a seat as a lamp passes.
+
+### Design & engineering decisions
+
+- **The volumetric light is Eric's Resonance Hall technique, adapted, not copied and not cone meshes.** His post pass (`worlds/eric-resonance-hall/shaders/post.wgsl`) reconstructs the ray from the eye to the scene's depth, marches it with interleaved-gradient jitter and, at each sample, lets the moon's light through his windows with an analytic test (`windowLight` in `common.wgsl`), weighted by a Henyey-Greenstein phase; the fire's glow is a closed-form point-light integral. Here the same steps run in a haze box over the cars' insides drawn last in the Three.js scene: it reads `viewportDepthTexture`, turns the depth back into a distance along the view ray with the camera's full inverse projection (so portals' off-axis views work), and marches toward it. The light comes from moving point lamps instead of a fixed moon, so each haze sample tests the segment to each side’s nearest lamp against both faces of the wall (the reveal clips shafts at a glancing angle), which is what makes the shafts swing and sweep. The pendants' glow uses his closed-form integral. Eric's room is untouched.
+- **Three.js meshes, lit by custom WGSL.** The carriage is ordinary Three.js geometry (so players, portals and the engine's passes need nothing special), but every surface is shaded by one `wgslFn` (`nt_surface`) that knows the cabin's lamps and the passing lamps through the windows, so the moving light lands on the surfaces in exactly the shapes the haze shows. `windowVis` in `layout.ts` is its tested CPU twin. The WGSL was validated offline with naga (via Deno's WebGPU), and the mounted room was rendered headlessly through three's real node pipeline in Deno to check the frames (no shader or GPU errors) and tune the light.
+- **Proportions vs. the fixed portal spacing:** 72.5 m between portals holds three cars of eight bays (21.8 m each) plus gangways, a believable consist. The section is about 1.3× a real Pullman's (3.8 m between walls, 3.6 m to the clerestory) so the 5.7 m portals, the chase camera and a player standing in a bay all fit; the portals stand on open observation platforms beyond the end doors rather than inside the car.
+- **The lamps stand close to the line and high** (2.4 m beyond the car side, 5 m above the rails), so their light falls steeply through the windows into the near half of the car: pools on the near benches, tables and the aisle carpet, and shafts slanting down across the aisle. A post every 34 m each side, staggered, at 16 m/s: a lamp goes by every second or so.
+- **Restraint outside:** no scenery but the lamps, low hills and a moon; the ground and ballast scroll on a 520 m periodic pattern (so the scrolling never loses float precision), and the lamp posts recycle round the train. The interior and the passing light lead.
+- **Budget and loading:** all procedural, no assets. Geometry is built once a session in small pieces (`breathe` between bays) and merged by material (about a dozen draws for the whole train); each mount wraps the shared arrays in its own geometry. The haze takes 32 steps in the active room and 12 in portal previews.
+- **One shared-code line:** the soundtrack's tests require every room to pick a blend, so `ROOM_VIBES` (`packages/core/src/audio/musicMix.ts`) gains the train's: a warm lo-fi bed, a soft beat like the rails, a little shimmer for the lamps.
+- **Limitations:** the shafts and pools aren't shadowed by the benches themselves (as the Hall's moon shafts aren't by the pianist); the chase camera can swing outside the narrow car when looking sideways; the haze marches only each side's nearest lamp (the surfaces take the nearest two); it hasn't been seen in the live engine yet (portal compositing, players, the engine's exposure), so its brightness constants (`PASSING`, `HAZE` in `index.ts`) may want a nudge; the haze's per-pixel jitter shows as fine grain with no temporal filter to settle it.
+
 ## The Singing Dunes: no dashed line round the playa (2026-11-29)
 
 ### Fixed

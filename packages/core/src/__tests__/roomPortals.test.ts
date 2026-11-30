@@ -35,6 +35,22 @@ describe('room modules', () => {
       expect(room.portalAnchor('exit')).toEqual({ position: plane, yaw: Math.PI - .02, pitch: 0 });
     } finally { room.dispose(); }
   });
+
+  it('skips automatic entrance/exit portals and neighbor preloads when a room disables route gates', async () => {
+    const manifest = (catalog as unknown as RegistryFile).worlds.find(room => room.id === 'jp-night-train')!;
+    const room = await RoomInstance.mount({ manifest, mount(ctx) { ctx.disableRouteGates?.(); } }, {} as THREE.WebGPURenderer);
+    const loader = vi.fn(async () => ({}) as WorldModule);
+    const previews = new PortalPreviews({} as THREE.WebGPURenderer, loader);
+    try {
+      expect(room.routeGatesDisabled).toBe(true);
+      expect(room.portals).toHaveLength(0);
+      await previews.syncPinnedForRoom(room, 1, true);
+      expect(loader).not.toHaveBeenCalled();
+    } finally {
+      await previews.clear();
+      room.dispose();
+    }
+  });
   // (it imports every room in the loop, one per contributor and more each week: give it room past vitest's 5 s)
   it('loads every local catalog entry and matches every room folder to its manifest', async () => {
     const modules = import.meta.glob<{ default: WorldModule }>('../../../../worlds/*/index.ts');
@@ -45,9 +61,10 @@ describe('room modules', () => {
     for (const id of localIds) {
       const room = await registry.loadWorld(id);
       expect(room.manifest).toEqual(registry.getManifest(id));
-      // Palace has a courtyard landing; compact junctions use their closer entrance.
+      // The palace, train and compact junctions each have a custom landing.
       const arrival = id === 'eric-palace-lagoon'
         ? { position: [-12.18, 0.02, 60.06], yaw: -0.7191 }
+        : id === 'jp-night-train' ? { position: [0, 0, 33.35], yaw: 0 }
         : ['jp-warp-jade', 'jp-warp-amber', 'jp-warp-violet'].includes(id)
           ? { position: [0, 0, WARP_GATE_RADIUS - 0.5], yaw: 0 }
         : { position: threshold('entrance', 0.5).position, yaw: 0 };

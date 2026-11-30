@@ -137,7 +137,7 @@ export function canOfferPortalPrompt(
  * - `cancel` when the player steps back out with the camera (not during a click-to-walk).
  */
 export function resolveTransit(
-  handle: Pick<PortalVisualHandle, 'group' | 'aperture'>,
+  handle: Pick<PortalVisualHandle, 'group' | 'aperture' | 'transferAtThreshold'>,
   side: CrossingSide,
   feet: THREE.Vector3,
   camera: THREE.Vector3,
@@ -146,7 +146,7 @@ export function resolveTransit(
   const feetDepth = depth(handle, feet, side, localA);
   const cameraDepth = depth(handle, camera, side, localB);
   if (!state.walkingThrough && feetDepth > TRANSIT_CANCEL_DEPTH && cameraDepth > TRANSIT_CANCEL_DEPTH) return 'cancel';
-  if (cameraDepth <= 0 || state.firstPerson || feetDepth < -TRANSIT_FORCE_DEPTH) return 'promote';
+  if (cameraDepth <= 0 || state.firstPerson || (handle.transferAtThreshold && feetDepth <= 0) || feetDepth < -TRANSIT_FORCE_DEPTH) return 'promote';
   return 'wait';
 }
 

@@ -55,6 +55,27 @@ function setup() {
 
 describe('room-directed camera turns', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('holds the player still for a room camera and restores the standing view on release', () => {
+    const { avatar, run } = setup();
+    const look = vi.fn(), released = vi.fn();
+    avatar.applySpawn({ position: [0, 0, 8], yaw: -0.6, pitch: -0.4 });
+    key('keydown', 'KeyW');
+    const stand = avatar.holdPosition([1.65, 0, 8.7], Math.PI, look, released);
+    key('keydown', 'Space');
+    avatar.toggleFlight();
+    avatar.applyLookDelta(10, -20, 0.01);
+    run(30);
+    expect(look).toHaveBeenCalledWith(-0.1, 0.2);
+    expect(avatar.position.toArray()).toEqual([1.65, 0, 8.7]);
+    expect(avatar.isFlying).toBe(false);
+    stand();
+    stand();
+    run(1);
+    expect(avatar.position.toArray()).toEqual([0, 0, 8]);
+    expect([avatar.yaw, avatar.pitch]).toEqual([-0.6, -0.4]);
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the short arc across north and releases small turns sooner', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -91,6 +112,24 @@ describe('room-directed camera turns', () => {
     const manualHeading = avatar.yaw;
     run(10);
     expect(avatar.yaw).toBe(manualHeading);
+  });
+
+  it('pulls the third-person chase camera inside a room collider when clipCamera is provided', () => {
+    const { avatar, camera, run } = setup();
+    avatar.setWorldCollision([], null, -100, {
+      move: (_from, to) => [to[0], to[2]],
+      clipCamera: (_from, to, r) => [
+        Math.max(-1.9 + r, Math.min(1.9 - r, to[0])),
+        Math.min(3.0 - r, to[1]),
+        to[2],
+      ],
+    });
+    avatar.setFirstPerson(false);
+    avatar.yaw = Math.PI / 2; // look sideways so chase camera wants x = +5.6
+    avatar.snapCameraToTarget();
+    expect(camera.position.x).toBeLessThanOrEqual(1.9 - 0.24 + 1e-6);
+    run(30);
+    expect(camera.position.x).toBeLessThanOrEqual(1.9 - 0.24 + 1e-6);
   });
 });
 
