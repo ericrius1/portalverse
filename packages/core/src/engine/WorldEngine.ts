@@ -259,6 +259,7 @@ export class WorldEngine {
     this.playerView = {
       position: this.avatar.position, camera: this.camera,
       turnToFace: target => this.avatar.turnToFace(target),
+      holdPosition: this.avatar.holdPosition.bind(this.avatar),
       get grounded() { return engine.avatar.getMotionState().grounded; },
       get inputEnabled() { return !engine.inputLocked && !engine.fallen && !engine.transitPortal; },
     };
@@ -679,7 +680,8 @@ export class WorldEngine {
       this.callbacks.onFallChange?.(false);
     }
 
-    if (crossing) {
+    const receiving = room.portals.find(handle => handle.portal.id === spawnId);
+    if (crossing && !receiving?.transferAtThreshold) {
       const anchor = room.portalAnchor(spawnId);
       const sourceOrigin = new THREE.Vector3().fromArray(crossing.portal.position);
       const landing = new THREE.Vector3().fromArray(anchor.position);
@@ -747,7 +749,7 @@ export class WorldEngine {
       return;
     }
     const handle = this.getAllPortals().find(p => p.portal === portal);
-    if (!handle || !handle.passage || handle.useFullOrientation) {
+    if (!handle || !handle.passage || handle.useFullOrientation || handle.transferAtThreshold) {
       this.triggerPortal(portal, false);
       return;
     }
@@ -989,7 +991,7 @@ export class WorldEngine {
       // Detect the character, or the chase camera when backing in, entering a portal opening
       if (!this.inputLocked && !this.transitPortal) {
         const reach = Math.max(GATE_WIDTH, (handle.openingRadius ?? PORTAL_RADIUS) * 2) + 2;
-        const ready = now >= this.portalCooldownUntil && dist < reach;
+        const ready = (handle.transferAtThreshold || now >= this.portalCooldownUntil) && dist < reach;
         if (handle.passage) {
           const start = beginCrossing(handle, this.frameMotion, this.avatar.firstPerson);
           if (start?.by === 'feet' && ready) {
@@ -1032,7 +1034,7 @@ export class WorldEngine {
           // came through. From here that is a crossing back in progress: it completes
           // when the player backs fully in, or switches back if the camera returns.
           const receiving = this.room?.portals.find(p => p.portal.id === handle.portal.targetSpawnId);
-          if (receiving) this.transitPortal = { handle: receiving, sideSign: 1 };
+          if (receiving && !receiving.transferAtThreshold) this.transitPortal = { handle: receiving, sideSign: 1 };
         }
         if (promoted) {
           portals = this.getAllPortals();

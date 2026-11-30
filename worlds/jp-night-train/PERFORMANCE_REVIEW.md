@@ -225,4 +225,3 @@ Implemented Tier 1 across `worlds/jp-night-train/` plus a clean `ctx.disableRout
 
 - **Live full-app rAF (`2880×1514`):** `40–45 fps` (with `66.7 ms` swapchain stalls) → **locked 60.0 fps** (`p50 16.7 ms`, `p95 17.3 ms`, `max 17.5 ms` over 147 frames).
 - **1-frame WebGPU trace:** `352 draws · 5 render passes · 4 submits` → **`44 draws · 3 render passes · 2 submits`** (`0` WebGPU/console errors).
-

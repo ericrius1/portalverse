@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { Group, Ray, Vector3 } from 'three/webgpu';
+import { detectFeetCrossing, resolveTransit } from '@portalverse/core/engine/portalCrossing';
+import { createTrainDoor } from './doors';
+import { pickWindowSeat } from './seating';
 import {
-  BAY, BAYS, BENCH, BODY, CAR_LEN, CAR_PITCH, CARS, DOOR, END_Z, ENTRANCE_Z, ETCHED, LAMP, PLATFORM, SOLIDS, SPAWN, WINDOW, aperture,
+  BAY, BAYS, BENCH, BODY, CAR_LEN, CAR_PITCH, CARS, DOOR, END_Z, ENTRANCE_Z, ETCHED, LAMP, PLATFORM, SOLIDS, SPAWN, WALK_END_Z, WINDOW, aperture,
   bayCentre, ceilingAt, glassAt, lampPhases, lampZ, moonWindowVis, trainCollider, windowVis, type V3,
 } from './layout';
 import { anchorFromPlayerZ, evaluateTrainMotion, railBumpAt, trackCurvature, trackHeading } from './motion';
@@ -14,11 +18,28 @@ const R = 0.35;
 const H = 1.8;
 
 describe('the train', () => {
+  it('offers only nearby furniture under the line of sight on either side of a bay', () => {
+    const bayZ = bayCentre(2);
+    const feet = new Vector3(0, 0, bayZ);
+    const eye = new Vector3(0, 1.65, bayZ);
+    const hit = new Vector3();
+    const aim = (x: number, y: number, z: number) => new Ray(eye, new Vector3(x, y, z).sub(eye).normalize());
+    for (const side of [-1, 1]) {
+      expect(pickWindowSeat(aim(side * 1.5, 0.74, bayZ), feet, hit)).toMatchObject({ side, bayZ, bench: 0 });
+      for (const f of [-1, 1]) {
+        expect(pickWindowSeat(aim(side * 1.2, 0.49, bayZ + f * 0.76), feet, hit)).toMatchObject({ side, bayZ, bench: f });
+      }
+      expect(pickWindowSeat(aim(side, 1.65, bayZ), feet, hit)).toBeNull();
+      expect(pickWindowSeat(aim(side * 1.5, 0.74, bayZ), new Vector3(0, 0, bayZ + 3), hit)).toBeNull();
+    }
+  });
+
   it('leaves a clear walk down the aisle from portal to portal', () => {
     for (let z = ENTRANCE_Z; z > -ENTRANCE_Z; z -= 0.2) {
-      const [x, nz] = trainCollider.move([0, 0, z], [0, 0, z - 0.2], R, H);
+      const next = Math.max(-ENTRANCE_Z, z - 0.2);
+      const [x, nz] = trainCollider.move([0, 0, z], [0, 0, next], R, H);
       expect(x, `pushed sideways at z=${z.toFixed(2)}`).toBeCloseTo(0, 9);
-      expect(nz, `stopped at z=${z.toFixed(2)}`).toBeCloseTo(z - 0.2, 9);
+      expect(nz, `stopped at z=${z.toFixed(2)}`).toBeCloseTo(next, 9);
     }
     for (const b of SOLIDS) {
       const crossesAisle = b.x0 < DOOR.halfW - R && b.x1 > -DOOR.halfW + R;
@@ -27,12 +48,38 @@ describe('the train', () => {
     }
   });
 
-  it('spawns on the rear platform, and the portals stand on its floor', () => {
-    expect(SPAWN[2]).toBeGreaterThan(PLATFORM.z0);
+  it('spawns inside the saloon and allows only a threshold step beyond each door', () => {
+    expect(SPAWN[2]).toBeLessThan(END_Z);
+    for (const sign of [-1, 1]) {
+      const [, z] = trainCollider.move([0, 0, sign * (END_Z - 0.5)], [0, 0, sign * PLATFORM.z1], R, H);
+      expect(z).toBe(sign * WALK_END_Z);
+    }
     expect(ENTRANCE_Z).toBeGreaterThan(PLATFORM.z0);
     expect(ENTRANCE_Z + R).toBeLessThan(PLATFORM.z1);
     const [x, z] = trainCollider.move([0, 0, ENTRANCE_Z - 0.1], [0, 0, ENTRANCE_Z + 0.05], R, H);
-    expect([x, z]).toEqual([0, ENTRANCE_Z + 0.05]);
+    expect(x).toBe(0);
+    expect(z).toBeCloseTo(ENTRANCE_Z + 0.05, 9);
+  });
+
+  it.each([-1, 1] as const)('carries the portal, trigger and crossing plane with end car %i', end => {
+    const car = new Group();
+    const door = createTrainDoor({ id: end > 0 ? 'entrance' : 'exit', label: 'Neighbor', targetWorldId: 'next', position: [0, 0, 0] }, car, end);
+    const { handle } = door;
+    try {
+      for (const yaw of [-0.12, 0.09]) {
+        car.position.set(0.8, 0.03, end * CAR_PITCH);
+        car.rotation.set(0.012, yaw, -0.02, 'YXZ');
+        door.sync();
+        const localZ = end * (ENTRANCE_Z - CAR_PITCH);
+        const onCar = (x: number, y: number, dz: number) => car.localToWorld(new Vector3(x, y, localZ + end * dz));
+        expect(new Vector3(...handle.portal.position).distanceTo(onCar(0, 0, 0))).toBeLessThan(1e-9);
+        expect(handle.triggerCenter.distanceTo(onCar(0, DOOR.h / 2, 0))).toBeLessThan(1e-9);
+        expect(detectFeetCrossing(handle, onCar(0, 0, -0.1), onCar(0, 0, 0.05))).toBe(1);
+        expect(detectFeetCrossing(handle, onCar(1, 0, -0.1), onCar(1, 0, 0.05))).toBeNull();
+        expect(resolveTransit(handle, 1, onCar(0, 0, 0.05), onCar(0, 1.6, -3),
+          { walkingThrough: false, firstPerson: false })).toBe('promote');
+      }
+    } finally { handle.dispose?.(); }
   });
 
   it('keeps players out of the benches, the tables and the walls', () => {
@@ -154,12 +201,12 @@ describe('third-person camera hitbox bounds', () => {
     expect(cy).toBeLessThanOrEqual(ceilingAt(cx, cz) - r + 1e-6);
   });
 
-  it('stops a low camera before clipping into benches or platform end railings', () => {
+  it('stops the camera before clipping into benches or backing onto a deck', () => {
     const z = bayCentre(3) + 0.7;
     const [bx] = trainCollider.clipCamera!([0, 0.9, z], [3.5, 0.9, z], r);
     expect(bx).toBeLessThanOrEqual(BENCH.x0 - r + 1e-5);
     const [, , pz] = trainCollider.clipCamera!([0, 1.65, SPAWN[2]], [0, 2.2, SPAWN[2] + 5.6], r);
-    expect(pz).toBeLessThanOrEqual(PLATFORM.z1 - 0.05 - r + 1e-5);
+    expect(pz).toBeLessThanOrEqual(ENTRANCE_Z - r + 1e-5);
   });
 
   it('stops an elevated camera at doorway headers and below the curved ceiling cove', () => {
@@ -257,6 +304,9 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
     expect(darkCount).toBeGreaterThan(20);
     expect(brightCount).toBeGreaterThan(20);
     expect(dappleCount).toBeGreaterThan(10);
+    // Moon shining dead-ahead down the open track corridor must NOT black out the valley ground
+    expect(forestTransmittance([0, -1.25, 0], [0.01, 0.275, -0.961], 0)).toBe(1);
+    expect(forestTransmittance([0, -1.25, 0], [0, 0.275, -0.961], 0)).toBe(1);
   });
 
   it('evaluates color temperature, bounded flicker, and dynamic moon elevation cleanly', () => {
@@ -284,21 +334,40 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
     expect(highMoon[1]).toBeGreaterThan(lowMoon[1] * 3);
 
     expect(DEFAULT_TRAIN_CONTROLS).toMatchObject({
-      colorTempK: 2700,
-      dimness: 0.84,
-      flickerMin: 0.95,
+      colorTempK: 3500,
+      dimness: 0.83,
+      flickerMin: 0.5,
       flickerMax: 1,
-      treeDensity: 1,
-      treeDistance: 17.9,
+      treeDensity: 0.55,
+      treeDistance: 24,
+      treeRange: 320,
       moonHeightDeg: 16,
-      moonBeamBrightness: 0.5,
-      treeStyle: 'cross',
+      moonBeamBrightness: 0.4,
+      terrainLight: 0.25,
+      terrainMist: 0.36,
+      treeStyle: 'billboarded',
+      cameraView: 'inside',
     });
 
-    setTrainControls({ flickerMin: 0.9, flickerMax: 0.4, treeStyle: 'billboarded' });
+    setTrainControls({ flickerMin: 0.9, flickerMax: 0.4, treeStyle: 'billboarded', cameraView: 'exterior', treeRange: 300, terrainLight: 2.2, terrainMist: 0.6 });
     expect(getTrainControls().flickerMax).toBeGreaterThanOrEqual(getTrainControls().flickerMin);
     expect(getTrainControls().treeStyle).toBe('billboarded');
+    expect(getTrainControls().cameraView).toBe('exterior');
+    expect(getTrainControls().treeRange).toBe(300);
+    expect(getTrainControls().terrainLight).toBe(2.2);
+    expect(getTrainControls().terrainMist).toBe(0.6);
     setTrainControls({ ...DEFAULT_TRAIN_CONTROLS });
+
+    // Distant ridge treeline lives in channel A (index 3) of forestSilhouettePixels
+    const pix = forestSilhouettePixels();
+    let ridgeSolid = 0;
+    let ridgeOpen = 0;
+    for (let i = 3; i < pix.length; i += 4) {
+      if (pix[i] > 180) ridgeSolid++;
+      else if (pix[i] < 20) ridgeOpen++;
+    }
+    expect(ridgeSolid).toBeGreaterThan(20_000);
+    expect(ridgeOpen).toBeGreaterThan(200_000);
   });
 
   it('packs trunk-pivoted instanced tree cards within layer capacities across densities', () => {

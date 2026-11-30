@@ -919,6 +919,8 @@ export class PortalPreviews {
       this.snapshots.set(key, snap);
     }
 
+    room.update(0.016, 1.0);
+    for (const h of room.portals) h.update?.(0.016, 1.0);
     const spawn = room.portalAnchor(spawnId);
     const forward = new THREE.Vector3(-Math.sin(spawn.yaw), 0, -Math.cos(spawn.yaw));
     const center = new THREE.Vector3(
@@ -937,9 +939,6 @@ export class PortalPreviews {
     this.captureCamera.lookAt(center);
     this.captureCamera.updateProjectionMatrix();
     this.captureCamera.updateMatrixWorld();
-
-    room.update(0.016, 1.0);
-    for (const h of room.portals) h.update?.(0.016, 1.0);
 
     const receiving = room.portals.find(p => p.portal.id === spawnId);
     const previousTarget = this.renderer.getRenderTarget();
@@ -1224,10 +1223,10 @@ export class PortalPreviews {
         }
         portalPixels(aperture, viewer, this.size, this.bounds);
         if (!this.bounds.z || !this.bounds.w) continue;
+        this.animate(room, dt, elapsed, animated);
         const spawn = room.portalAnchor(portal.targetSpawnId);
         framePortal(this.camera, viewer, aperture, spawn,
           portal.position[1], portal.yaw ?? 0, this.size, this.bounds);
-        this.animate(room, dt, elapsed, animated);
         const direct = this.fillsView(aperture, viewer);
 
         // Draw the portal at the far end of this room first, so this room's view shows it live.
@@ -1386,10 +1385,10 @@ export class PortalPreviews {
 
     far.group.updateWorldMatrix(true, false);
     this.farFloor.setFromMatrixPosition(far.group.matrixWorld).applyMatrix4(this.nearMapping);
+    this.animate(farRoom, dt, elapsed, animated);
     const farSpawn = farRoom.portalAnchor(far.portal.targetSpawnId);
     framePortal(this.farCamera, viewer, this.farProxy, farSpawn,
       this.farFloor.y, (far.portal.yaw ?? 0) + turn, this.size, fb);
-    this.animate(farRoom, dt, elapsed, animated);
 
     // The near room is drawn into its own window unless it fills the view, so sample
     // relative to wherever that pass starts on screen.

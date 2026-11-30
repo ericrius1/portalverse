@@ -371,12 +371,12 @@
       ]
     },
     {
-      "id": "eric-sun-observatory",
-      "name": "Golden Cloud Observatory",
+      "id": "eric-singing-dunes",
+      "name": "The Singing Dunes",
       "owner": "ericrius1",
       "author": "Eric (ericrius1)",
-      "description": "Floating marble-and-brass celestial bridge above a sunset sea of TSL clouds, crowned by colossal rotating brass armillary rings.",
-      "accentColor": "#f59e0b",
+      "description": "An erg of golden dunes to the horizon under a low sun: sharp brinks and slip faces, mega-dunes and far sandstone buttes, sand that glints and blows when the wind gusts. Leave footprints, then bend the sand: raise pillars, walls and stairs, heap dunes, dig craters, send a wave rolling out. The wind sings, and so do the dunes when they slide.",
+      "accentColor": "#f0b46a",
       "kind": "local",
       "allowFlight": true,
       "spawns": {
@@ -534,12 +534,12 @@
       }
     },
     {
-      "id": "eric-singing-dunes",
-      "name": "The Singing Dunes",
+      "id": "eric-sun-observatory",
+      "name": "Golden Cloud Observatory",
       "owner": "ericrius1",
       "author": "Eric (ericrius1)",
-      "description": "An erg of golden dunes to the horizon under a low sun: sharp brinks and slip faces, mega-dunes and far sandstone buttes, sand that glints and blows when the wind gusts. Leave footprints, then bend the sand: raise pillars, walls and stairs, heap dunes, dig craters, send a wave rolling out. The wind sings, and so do the dunes when they slide.",
-      "accentColor": "#f0b46a",
+      "description": "Floating marble-and-brass celestial bridge above a sunset sea of TSL clouds, crowned by colossal rotating brass armillary rings.",
+      "accentColor": "#f59e0b",
       "kind": "local",
       "allowFlight": true,
       "spawns": {
@@ -560,7 +560,7 @@
       "allowFlight": false,
       "spawns": {
         "default": {
-          "position": [0, 0, 35.75],
+          "position": [0, 0, 33.35],
           "yaw": 0
         }
       }

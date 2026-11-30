@@ -55,6 +55,27 @@ function setup() {
 
 describe('room-directed camera turns', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('holds the player still for a room camera and restores the standing view on release', () => {
+    const { avatar, run } = setup();
+    const look = vi.fn(), released = vi.fn();
+    avatar.applySpawn({ position: [0, 0, 8], yaw: -0.6, pitch: -0.4 });
+    key('keydown', 'KeyW');
+    const stand = avatar.holdPosition([1.65, 0, 8.7], Math.PI, look, released);
+    key('keydown', 'Space');
+    avatar.toggleFlight();
+    avatar.applyLookDelta(10, -20, 0.01);
+    run(30);
+    expect(look).toHaveBeenCalledWith(-0.1, 0.2);
+    expect(avatar.position.toArray()).toEqual([1.65, 0, 8.7]);
+    expect(avatar.isFlying).toBe(false);
+    stand();
+    stand();
+    run(1);
+    expect(avatar.position.toArray()).toEqual([0, 0, 8]);
+    expect([avatar.yaw, avatar.pitch]).toEqual([-0.6, -0.4]);
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the short arc across north and releases small turns sooner', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

@@ -117,11 +117,15 @@ export class RoomInstance {
             if (handle.aperture.userData.oneWay === undefined) handle.aperture.userData.oneWay = true;
             if (handle.useFullOrientation) handle.aperture.userData.useFullOrientation = true;
             if (handle.arrivalSpawn) room.routeGateSpawns.set(end, handle.arrivalSpawn);
-            // Safe teleport landings can sit metres away from a custom doorway.
-            // Continuous crossings/previews must align with the actual doorway.
+            // Moving doorways update their room-space pose each frame. Keep the preview
+            // anchor live even when the safe landing is fixed inside the room.
             room.routeGateAnchors.set(end, handle.useFullOrientation && handle.arrivalSpawn
               ? handle.arrivalSpawn
-              : { position: [...handle.portal.position], yaw: (handle.portal.yaw ?? 0) + Math.PI, pitch: 0 });
+              : {
+                  get position() { return handle.portal.position; },
+                  get yaw() { return (handle.portal.yaw ?? 0) + Math.PI; },
+                  pitch: 0,
+                });
             register(handle);
           } else {
             register(createArchwayPortal(gate, { passage: true, routeGate: true }));

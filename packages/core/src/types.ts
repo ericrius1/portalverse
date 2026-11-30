@@ -339,6 +339,9 @@ export interface PortalVisualHandle {
   portalCenterY?: number;
   /** Use the aperture's full 3D orientation (e.g. an overhead dome/ceiling portal) for framing and crossing. */
   useFullOrientation?: boolean;
+  /** A doorway with no walkable space beyond it. Transfer at the sill even if the chase camera
+   * trails behind, and use its safe arrival spawn for travellers coming the other way. */
+  transferAtThreshold?: boolean;
   /** Optional custom arrival spawn when entering this room via this route gate. */
   arrivalSpawn?: SpawnPoint;
   setProximity?: (proximity01: number) => void;
@@ -400,6 +403,9 @@ export interface PlayerView {
   readonly inputEnabled: boolean;
   /** Briefly turn toward a room-space point. Manual look can interrupt the turn. */
   turnToFace(target: THREE.Vector3): void;
+  /** Hold the avatar at a room-space spot while the room drives the camera. Look deltas are radians.
+   * Release to return the player to their previous position and view. */
+  holdPosition(position: Vec3Tuple, yaw: number, onLook: (yawDelta: number, pitchDelta: number) => void, onRelease?: () => void): () => void;
   /** The live player camera, for projecting room interactions into the viewport. */
   readonly camera: THREE.PerspectiveCamera;
   /** The player's feet, in this room's coordinates. Live and read-only: never modify it. */

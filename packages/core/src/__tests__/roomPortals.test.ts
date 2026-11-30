@@ -61,9 +61,10 @@ describe('room modules', () => {
     for (const id of localIds) {
       const room = await registry.loadWorld(id);
       expect(room.manifest).toEqual(registry.getManifest(id));
-      // Palace has a courtyard landing; compact junctions use their closer entrance.
+      // The palace, train and compact junctions each have a custom landing.
       const arrival = id === 'eric-palace-lagoon'
         ? { position: [-12.18, 0.02, 60.06], yaw: -0.7191 }
+        : id === 'jp-night-train' ? { position: [0, 0, 33.35], yaw: 0 }
         : ['jp-warp-jade', 'jp-warp-amber', 'jp-warp-violet'].includes(id)
           ? { position: [0, 0, WARP_GATE_RADIUS - 0.5], yaw: 0 }
         : { position: threshold('entrance', 0.5).position, yaw: 0 };

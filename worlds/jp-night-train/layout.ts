@@ -1,8 +1,8 @@
 /**
  * Where everything on the Lamplight Limited is (room metres: y up, the floor at y = 0, the entrance portal at
- * z = +36.25 on the rear observation platform, the exit at z = -36.25 on the front one, both at x = 0).
+ * the rear saloon's outer door and the exit at the front saloon's outer door).
  *
- * Three open saloon cars coupled by enclosed gangways run the 72.5 m between the portals. They are drawn about 1.3×
+ * Three open saloon cars are coupled by enclosed gangways. They are drawn about 1.3×
  * a real Pullman's section (so a player, the portals and the chase camera fit) but keep its proportions: 3.8 m
  * between the panelled walls, a coved ceiling with a raised clerestory, a window to each bay of facing benches.
  *
@@ -46,7 +46,7 @@ export const END_T = 0.12;
 export const DOOR = { halfW: 0.62, h: 2.32 } as const;
 /** the gangway's bellows: half width and height inside */
 export const BELLOWS = { halfW: 0.86, h: 2.45 } as const;
-/** the open observation platforms, from the end walls' outer faces to the railing beyond the portal */
+/** the exterior observation platforms, from each end wall to the deck railing */
 export const PLATFORM = { z0: END_Z + END_T, z1: 37.1, halfW: BODY.outerW } as const;
 
 /** a bench (|x| from inner to outer), seat and back heights; how far from its bay centre its front and back lie */
@@ -61,8 +61,11 @@ export const LAMP_POSTS = 2;
 /** the ground (rail level) below the car floor */
 export const GROUND_Y = -1.25;
 
-export const ENTRANCE_Z = 36.25;
-export const SPAWN: Vec3Tuple = [0, 0, 35.75];
+/** Gate sits 3 cm outside the end wall, just clear of its brass casing. */
+export const ENTRANCE_Z = END_Z + END_T + 0.03;
+/** Allow a step across the portal plane, including the suspension travel at the sill. */
+export const WALK_END_Z = ENTRANCE_Z + 0.08;
+export const SPAWN: Vec3Tuple = [0, 0, ENTRANCE_Z - 1];
 
 /** the car names on their end-wall plaques, rear (+z) to front */
 export const CAR_NAMES = ['VESPER', 'AURORA', 'SELENE'] as const;
@@ -341,7 +344,7 @@ export const trainCollider: RoomCollider = {
         if (!moved) break;
       }
     }
-    return [x, z];
+    return [x, Math.max(-WALK_END_Z, Math.min(WALK_END_Z, z))];
   },
 
   clipCamera(from, to, radius) {
@@ -367,9 +370,9 @@ export const trainCollider: RoomCollider = {
     let x = from[0] + (to[0] - from[0]) * bestT;
     let y = from[1] + (to[1] - from[1]) * bestT;
     let z = from[2] + (to[2] - from[2]) * bestT;
-    // Hard inner envelope: stay inside the side walls, platform end railings, floor and curved ceiling.
+    // Hard inner envelope: stay inside the side walls, end doors, floor and curved ceiling.
     x = Math.max(-BODY.halfW + radius, Math.min(BODY.halfW - radius, x));
-    z = Math.max(-PLATFORM.z1 + radius, Math.min(PLATFORM.z1 - radius, z));
+    z = Math.max(-ENTRANCE_Z + radius, Math.min(ENTRANCE_Z - radius, z));
     y = Math.max(0.35, Math.min(ceilingAt(x, z) - radius, y));
     return [x, y, z];
   },

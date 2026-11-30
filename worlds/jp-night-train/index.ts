@@ -15,29 +15,32 @@
  */
 import * as THREE from 'three/webgpu';
 import {
-  attribute, cameraPosition, cameraProjectionMatrixInverse, clamp, cos, dot, float, floor, instancedBufferAttribute,
-  length, modelWorldMatrixInverse, normalLocal, normalize, positionLocal, positionWorld, pow, sampler,
+  attribute, cameraPosition, cameraProjectionMatrixInverse, clamp, cos, dot, float, floor, instancedBufferAttribute, interleavedGradientNoise,
+  length, mix, modelWorldMatrixInverse, normalLocal, normalize, positionLocal, positionWorld, pow, sampler,
   screenCoordinate, screenUV, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4, viewportDepthTexture,
   viewportUV,
 } from 'three/tsl';
 import { defineRoom } from '@portalverse/core/portal/defineRoom';
 import {
-  BAYS, BODY, CAR_LEN, CAR_PITCH, CARS, GROUND_Y, LAMP, PLATFORM, SPAWN, WINDOW,
+  BAYS, BODY, CAR_LEN, CAR_PITCH, CARS, GROUND_Y, LAMP, SPAWN, WALK_END_Z, WINDOW,
   bayCentre, carLocal, moonWindowVis, nearestBay, trainCollider,
 } from './layout';
 import {
-  LIGHTS, MAT, groundFn, haloFlickerFn, shadeEmitFn, skyFn, surfaceFn, volumeFn, type MatName, type NodeCall,
+  LIGHTS, MAT, groundFn, haloFlickerFn, shadeEmitFn, surfaceFn, volumeFn, type MatName, type NodeCall,
 } from './shaders';
 import { geometryOf, trainKit, type PartName, type TrainParts } from './geometry';
 import { evaluateTrainMotion, railBumpAt } from './motion';
 import {
-  ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, MAX_LAYER_CARDS, fillLayerCardBuffers,
-  forestSilhouettePixels, forestTransmittance, loadTreeAtlas, moonDirInRoom, moonSkyForElevation,
+  ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, LAYER_TILE_REPS, MAX_LAYER_CARDS,
+  fillLayerCardBuffers, forestSilhouettePixels, forestTransmittance, loadTreeAtlas, moonDirInRoom, moonSkyForElevation,
   paintForestSilhouettePixels,
 } from './forest';
+import { createTrainDoor } from './doors';
+import { mountWindowSeats } from './seating';
+import { createNightTrainSkyColor } from './sky';
 import {
-  evaluateLampFlicker, getTrainControls, kelvinToLinearRgb, mountTrainControls, subscribeTrainControls,
-  type TrainControlsState, type TreeStyle,
+  TRAIN_TUNING_ENABLED, evaluateLampFlicker, getTrainControls, kelvinToLinearRgb, mountTrainControls, subscribeTrainControls,
+  type CameraViewMode, type TrainControlsState, type TreeStyle,
 } from './controls';
 
 const call = (fn: unknown) => fn as NodeCall;
@@ -89,11 +92,9 @@ function createCrossTreeGeometry(): THREE.BufferGeometry {
 
 export default defineRoom('jp-night-train', {
   async mount(ctx) {
-    // Keep the train standalone while iterating: no entrance/exit portals or neighbor room preloads.
-    ctx.disableRouteGates?.();
     ctx.configureSpawn({ position: SPAWN, yaw: 0, pitch: 0 });
     ctx.setCollider(trainCollider);
-    ctx.setWalkBounds({ minX: -BODY.halfW, maxX: BODY.halfW, minZ: -PLATFORM.z1, maxZ: PLATFORM.z1, maxY: 1.7 });
+    ctx.setWalkBounds({ minX: -BODY.halfW, maxX: BODY.halfW, minZ: -WALK_END_Z, maxZ: WALK_END_Z, maxY: 1.7 });
 
     const disposers: (() => void)[] = [];
     ctx.onDispose(() => { for (const d of disposers.splice(0)) d(); });
@@ -111,6 +112,7 @@ export default defineRoom('jp-night-train', {
     const haze = uniform(new THREE.Vector4(ctx.mode === 'active' ? STEPS_ACTIVE : STEPS_PREVIEW, 0, BASE_HAZE * ctrl.moonBeamBrightness, 0));
     const travelGround = uniform(0);
     const travelLayers = uniform(new THREE.Vector4(0, 0, 0, 0));
+    const travelTiles = uniform(new THREE.Vector4(0, 0, 0, 0));
     const trackCurve = uniform(new THREE.Vector2(0, 0)); // (curvature, anchorZ)
     const forestLayerX = uniform(new THREE.Vector2(FOREST_LAYERS[0].x * initDistScale, FOREST_LAYERS[1].x * initDistScale));
     const ribbonLayerX = uniform(new THREE.Vector3(
@@ -119,6 +121,10 @@ export default defineRoom('jp-night-train', {
       FOREST_LAYERS[2].x * initDistScale,
     ));
     const treeMode = uniform(TREE_STYLE_CODE[ctrl.treeStyle]);
+    const treeRange = uniform(ctrl.treeRange);
+    const terrainMist = uniform(ctrl.terrainMist);
+    const terrainOpt = uniform(new THREE.Vector4(ctrl.terrainLight, ctrl.terrainMist, (0.15 + 0.85 * (1 - ctrl.dimness)) * ctrl.terrainLight, 0));
+    const skyHeading = uniform(0);
     const moonSkyUniform = uniform(new THREE.Vector3(initMoonSky[0], initMoonSky[1], initMoonSky[2]));
     const groundMoon = uniform(new THREE.Vector4(-0.8, 0.43, -0.4, initMoonSurf));
 
@@ -160,12 +166,32 @@ export default defineRoom('jp-night-train', {
     const forestTexNode = texture(forestTex);
     const forestSmpNode = sampler(forestTex);
 
+    // External camera orbit state (resets cleanly to cinematic framing whenever switching camera preset)
+    const extOrbit = { yaw: 0.36, pitch: 0.16, dist: 23.5 };
+    let prevCamView: CameraViewMode = ctrl.cameraView;
+    const applyCameraPreset = (mode: CameraViewMode) => {
+      if (mode === 'exterior') {
+        extOrbit.yaw = 0.36;
+        extOrbit.pitch = 0.16;
+        extOrbit.dist = 23.5;
+      } else if (mode === 'ahead') {
+        extOrbit.yaw = 2.66;
+        extOrbit.pitch = 0.08;
+        extOrbit.dist = 32.0;
+      }
+    };
+    applyCameraPreset(ctrl.cameraView);
+
     // Coalesce `treeDensity` canvas + instance buffer rebuilds onto rAF so slider dragging never stalls frames
     let densityRaf: number | null = null;
     let currentMoonSky = initMoonSky;
     let rebuildTreeCards: ((density: number) => void) | null = null;
-    const unsubControls = subscribeTrainControls(next => {
+    const unsubControls = TRAIN_TUNING_ENABLED ? subscribeTrainControls(next => {
       ctrl = next;
+      if (next.cameraView !== prevCamView) {
+        prevCamView = next.cameraView;
+        applyCameraPreset(next.cameraView);
+      }
       const [wr, wg, wb] = kelvinToLinearRgb(next.colorTempK);
       warmCol.value.set(wr, wg, wb);
       const distScale = next.treeDistance / FOREST_LAYERS[0].x;
@@ -175,6 +201,10 @@ export default defineRoom('jp-night-train', {
       forestLayerX.value.set(lx0, lx1);
       ribbonLayerX.value.set(lx0, lx1, lx2);
       treeMode.value = TREE_STYLE_CODE[next.treeStyle];
+      treeRange.value = next.treeRange;
+      terrainMist.value = next.terrainMist;
+      const baseWarm = 1 - next.dimness;
+      terrainOpt.value.set(next.terrainLight, next.terrainMist, (0.15 + 0.85 * baseWarm) * next.terrainLight, 0);
       currentMoonSky = moonSkyForElevation(next.moonHeightDeg);
       moonSkyUniform.value.set(currentMoonSky[0], currentMoonSky[1], currentMoonSky[2]);
       haze.value.z = BASE_HAZE * next.moonBeamBrightness;
@@ -195,9 +225,9 @@ export default defineRoom('jp-night-train', {
           rebuildTreeCards?.(bakedDensity);
         }
       }
-    });
+    }) : undefined;
     disposers.push(() => {
-      unsubControls();
+      unsubControls?.();
       if (densityRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(densityRaf);
       densityRaf = null;
     });
@@ -364,15 +394,15 @@ export default defineRoom('jp-night-train', {
       ctx.scene.add(group);
     }
 
-    // ---- the night outside: curved moonlit ground/rails, rotating sky, and 3 parallax flat silhouette forest ribbons
-    const sky = new THREE.Mesh(
-      own(new THREE.SphereGeometry(330, 32, 16)),
-      own(new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthTest: true, depthWrite: false })),
-    );
-    (sky.material as THREE.MeshBasicNodeMaterial).colorNode = vec4(
-      call(skyFn)({ dIn: positionLocal.sub(camLocal), t: misc.x, moonSky: moonSkyUniform }),
+    // ---- the night outside: warp-room starfield sky + moon + forested ridge, curved moonlit ground, and 3 tree layers
+    const skyMat = own(new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthTest: true, depthWrite: false }));
+    skyMat.positionNode = positionLocal.add(cameraPosition);
+    skyMat.colorNode = vec4(
+      createNightTrainSkyColor({ skyHeading, moonSky: moonSkyUniform, terrainMist, forestTex }),
       1,
     );
+    const sky = new THREE.Mesh(own(new THREE.SphereGeometry(420, 32, 16)), skyMat);
+    sky.frustumCulled = false;
     sky.renderOrder = 2;
 
     const ground = new THREE.Mesh(own(new THREE.PlaneGeometry(720, 720).rotateX(-Math.PI / 2)), own(new THREE.MeshBasicNodeMaterial()));
@@ -380,7 +410,7 @@ export default defineRoom('jp-night-train', {
     (ground.material as THREE.MeshBasicNodeMaterial).colorNode = vec4(
       call(groundFn)({
         p: positionWorld, cam: cameraPosition, moon: groundMoon, travel: travelGround, travelLayers,
-        trackCurve, layerX: forestLayerX, forestTex: forestTexNode, forestSmp: forestSmpNode,
+        trackCurve, layerX: forestLayerX, terrainOpt, warmCol, forestTex: forestTexNode, forestSmp: forestSmpNode,
       }),
       1,
     );
@@ -419,14 +449,14 @@ export default defineRoom('jp-night-train', {
       const isSecondQuad = quadIdx.greaterThan(0.5);
 
       const layerLatNode = layer.id === 0 ? ribbonLayerX.x : layer.id === 1 ? ribbonLayerX.y : ribbonLayerX.z;
-      const travelL = layer.id === 0 ? travelLayers.x : layer.id === 1 ? travelLayers.y : travelLayers.z;
-      const period = float(layer.period);
+      const travelTileL = layer.id === 0 ? travelTiles.x : layer.id === 1 ? travelTiles.y : travelTiles.z;
+      const tileSpan = float(layer.period * LAYER_TILE_REPS[layer.id]);
       const anchorZ = trackCurve.y;
       const k = trackCurve.x;
 
-      // Wrap each tree's arc position smoothly into [-period/2, +period/2] centered on the player's car
-      const rawS = treePos.x.add(travelL).sub(anchorZ);
-      const sLocal = rawS.sub(floor(rawS.div(period).add(0.5)).mul(period));
+      // Wrap each tiled tree's arc position smoothly into [-tileSpan/2, +tileSpan/2] centered on the player's car
+      const rawS = treePos.x.add(travelTileL).sub(anchorZ);
+      const sLocal = rawS.sub(floor(rawS.div(tileSpan).add(0.5)).mul(tileSpan));
 
       // Place tree base along the exact same circular track arc as the rails & articulated cars
       const halfTheta = sLocal.mul(k).mul(-0.5);
@@ -460,7 +490,9 @@ export default defineRoom('jp-night-train', {
 
       const isCross = treeMode.greaterThan(0.5).and(treeMode.lessThan(1.5));
       const isBill = treeMode.greaterThan(1.5);
-      const cardScale = isSecondQuad.select(isCross.select(float(1), float(0)), float(1));
+      const inRange = sLocal.abs().lessThan(treeRange);
+      const baseScale = isSecondQuad.select(isCross.select(float(1), float(0)), float(1));
+      const cardScale = inRange.select(baseScale, float(0));
       const crossAxis = isSecondQuad.select(axis1, axis0);
       const axis = isBill.select(billAxis, isCross.select(crossAxis, T));
 
@@ -472,18 +504,19 @@ export default defineRoom('jp-night-train', {
 
       const mat = own(new THREE.MeshBasicNodeMaterial({
         side: THREE.DoubleSide,
-        transparent: true,
-        depthTest: true,
-        depthWrite: false,
+        depthWrite: true,
       }));
       mat.positionNode = center
         .add(axis.mul(dxNorm.mul(treeSize.x).mul(cardScale)))
         .add(vec3(0, positionLocal.y.mul(treeSize.y).mul(cardScale), 0));
 
-      // Fade cleanly near the horizon wrap edge and guard mipmap cell borders
-      const fadeOuter = layer.period * 0.49;
-      const fadeInner = layer.period * 0.34;
-      const endFadeVar = varying(smoothstep(fadeOuter, fadeInner, sLocal.abs()));
+      // Unified camera-distance mist matching `nt_ground` and distant ridge so far trees are never lighter than the ground
+      const fogCol = vec3(0.0035, 0.0060, 0.0135).mul(float(0.15).add(terrainMist.mul(1.85)));
+      const treeFogAmt = smoothstep(45.0, 250.0, toCamLen).mul(float(0.20).add(terrainMist.mul(0.75)));
+      const treeColVar = varying(mix(vec3(0.0004, 0.0006, 0.0012), fogCol, treeFogAmt));
+
+      // Fade cleanly across the outer 28% of controllable `treeRange` and guard mipmap cell borders
+      const endFadeVar = varying(smoothstep(treeRange, treeRange.mul(0.72), sLocal.abs()));
       const cellU = isFlipped.select(float(1).sub(uv().x), uv().x);
       const cellV = float(1).sub(uv().y);
       const atlasUv = vec2(
@@ -494,13 +527,14 @@ export default defineRoom('jp-night-train', {
       const edgeGuard = smoothstep(0.998, 0.985, uv().y)
         .mul(smoothstep(0.998, 0.986, uv().x))
         .mul(smoothstep(0.002, 0.014, uv().x));
-      mat.colorNode = vec3(...layer.color);
+      mat.colorNode = treeColVar;
       mat.opacityNode = alpha.mul(edgeGuard).mul(endFadeVar);
+      // Screen-space coverage keeps subpixel leaves and the range fade while solid foliage owns its depth.
+      mat.alphaTestNode = interleavedGradientNoise(screenCoordinate.xy);
 
       const mesh = own(new THREE.InstancedMesh(crossTreeGeo, mat, maxCards));
       mesh.frustumCulled = false;
-      // Draw back-to-front (far Layer 2 -> mid Layer 1 -> near Layer 0) after sky (2) and before glass (6)
-      mesh.renderOrder = 5 - layer.id;
+
       for (let i = 0; i < maxCards; i++) mesh.setMatrixAt(i, identityMat);
       mesh.instanceMatrix.needsUpdate = true;
 
@@ -532,6 +566,7 @@ export default defineRoom('jp-night-train', {
     const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     const tmpInvQuat = new THREE.Quaternion();
     const tmpMoonVec = new THREE.Vector3();
+    const tmpExtTarget = new THREE.Vector3();
 
     ctx.onUpdate((dt, elapsed) => {
       const step = Math.min(dt, 0.1);
@@ -545,10 +580,10 @@ export default defineRoom('jp-night-train', {
       // Evaluate coupled 3-car valley curve & Podcat-style per-car suspension motion anchored to the player's car.
       const motion = evaluateTrainMotion(travel, elapsed, pz);
       const anchorZ = motion.anchorU * CAR_PITCH;
-      sky.rotation.y = -motion.heading;
+      skyHeading.value = motion.heading;
       trackCurve.value.set(motion.curvature, anchorZ);
 
-      // Exact moon direction in room coordinates (matches the live moon elevation in skyFn)
+      // Exact moon direction in room coordinates (matches the live moon elevation in sky.ts)
       const moonRoom = moonDirInRoom(motion.heading, currentMoonSky);
       const moonSurf = BASE_MOON_SURF * ctrl.moonBeamBrightness;
       groundMoon.value.set(moonRoom[0], moonRoom[1], moonRoom[2], moonSurf);
@@ -557,10 +592,17 @@ export default defineRoom('jp-night-train', {
       const activeBump = railBumpAt(travel - motion.anchorU * CAR_PITCH);
       const baseWarm = 1 - ctrl.dimness;
 
-      const t0 = ((travel % FOREST_LAYERS[0].period) + FOREST_LAYERS[0].period) % FOREST_LAYERS[0].period;
-      const t1 = ((travel % FOREST_LAYERS[1].period) + FOREST_LAYERS[1].period) % FOREST_LAYERS[1].period;
-      const t2 = ((travel % FOREST_LAYERS[2].period) + FOREST_LAYERS[2].period) % FOREST_LAYERS[2].period;
+      const wrapPos = (v: number, p: number) => ((v % p) + p) % p;
+      const t0 = wrapPos(travel, FOREST_LAYERS[0].period);
+      const t1 = wrapPos(travel, FOREST_LAYERS[1].period);
+      const t2 = wrapPos(travel, FOREST_LAYERS[2].period);
       travelLayers.value.set(t0, t1, t2, 0);
+      travelTiles.value.set(
+        wrapPos(travel, FOREST_LAYERS[0].period * LAYER_TILE_REPS[0]),
+        wrapPos(travel, FOREST_LAYERS[1].period * LAYER_TILE_REPS[1]),
+        wrapPos(travel, FOREST_LAYERS[2].period * LAYER_TILE_REPS[2]),
+        0,
+      );
       misc.value.set(elapsed, baseWarm, ctrl.flickerMin, ctrl.flickerMax);
       travelGround.value = travel % 520;
       frame = (frame + 1) % 64;
@@ -587,6 +629,26 @@ export default defineRoom('jp-night-train', {
         gangMoonVecs[i].set(tmpMoonVec.x, tmpMoonVec.y, tmpMoonVec.z, moonSurf);
       }
 
+      // Optional external train camera vantage (orbits the curving 3-car consist; drag to orbit, scroll to zoom)
+      if (player && ctrl.cameraView !== 'inside') {
+        const focusCar = ctrl.cameraView === 'ahead' ? motion.cars[0] : motion.cars[1];
+        tmpExtTarget.set(focusCar.x, 1.55, focusCar.z);
+        const cp = Math.cos(extOrbit.pitch);
+        const sp = Math.sin(extOrbit.pitch);
+        const camX = tmpExtTarget.x + cp * Math.sin(extOrbit.yaw) * extOrbit.dist;
+        const camY = Math.max(GROUND_Y + 1.1, tmpExtTarget.y + sp * extOrbit.dist);
+        const camZ = tmpExtTarget.z + cp * Math.cos(extOrbit.yaw) * extOrbit.dist;
+        player.camera.position.set(camX, camY, camZ);
+        player.camera.lookAt(tmpExtTarget);
+        player.camera.updateMatrixWorld();
+      }
+
+      // Keep the 720×720 ground plane centered beneath the active camera so exterior zoom never sees a plane edge
+      if (player) {
+        ground.position.x = player.camera.position.x;
+        ground.position.z = player.camera.position.z;
+      }
+
       // Player avatar lights: warm pendant (seeded to the nearest bay's independent flicker) + dappled silver moonlight
       const { car, zl } = carLocal(pz);
       const bayZ = car * CAR_PITCH + bayCentre(nearestBay(zl).k);
@@ -602,6 +664,68 @@ export default defineRoom('jp-night-train', {
       moonPlayerLight.intensity = moonVis * 26 * ctrl.moonBeamBrightness;
     });
 
-    ctx.onActivate(() => mountTrainControls());
+    for (const end of [-1, 1] as const) {
+      ctx.customizeRouteGate?.(end > 0 ? 'entrance' : 'exit', gate => {
+        const door = createTrainDoor(gate, carGroups[end + 1], end);
+        ctx.onUpdate(door.sync);
+        return door.handle;
+      });
+    }
+
+    mountWindowSeats(ctx, carGroups, () => ctrl.cameraView === 'inside');
+
+    ctx.onActivate(() => {
+      if (!TRAIN_TUNING_ENABLED) return;
+      const unmountPanel = mountTrainControls();
+      if (typeof window === 'undefined') return unmountPanel;
+
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+      const clampVal = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+      const onPointerDown = (e: PointerEvent) => {
+        if (ctrl.cameraView === 'inside' || e.button !== 0) return;
+        const target = e.target as HTMLElement | null;
+        if (!target || target.tagName !== 'CANVAS') return;
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      };
+      const onPointerMove = (e: PointerEvent) => {
+        if (ctrl.cameraView === 'inside') return;
+        const locked = typeof document !== 'undefined' && Boolean(document.pointerLockElement);
+        if (!dragging && !locked) return;
+        const dx = locked ? e.movementX : e.clientX - lastX;
+        const dy = locked ? e.movementY : e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        extOrbit.yaw -= dx * 0.0055;
+        extOrbit.pitch = clampVal(extOrbit.pitch + dy * 0.0045, -0.05, 1.38);
+      };
+      const onPointerUp = () => { dragging = false; };
+      const onWheel = (e: WheelEvent) => {
+        if (ctrl.cameraView === 'inside') return;
+        const target = e.target as HTMLElement | null;
+        if (!target || target.tagName !== 'CANVAS') return;
+        e.preventDefault();
+        extOrbit.dist = clampVal(extOrbit.dist * (1 + Math.sign(e.deltaY) * 0.09), 9, 65);
+      };
+
+      window.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+      window.addEventListener('wheel', onWheel, { passive: false });
+
+      return () => {
+        unmountPanel();
+        window.removeEventListener('pointerdown', onPointerDown);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        window.removeEventListener('wheel', onWheel);
+      };
+    });
   },
 });

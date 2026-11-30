@@ -18,15 +18,15 @@ import { followPlayer, type FloorGlowState } from '../rooms/warpFloor';
 
 const catalog = catalogForTour(registry as unknown as RegistryFile, '').worlds;
 const hubIds = ['jp-warp-jade', 'jp-warp-amber', 'jp-warp-violet'];
-const originalPolished = ['jp-reef', 'jp-jungle-path', 'jp-apartment', 'jp-relay', 'jp-abyss',
+const orderedPolished = ['jp-reef', 'jp-jungle-path', 'jp-apartment', 'jp-relay', 'jp-abyss',
   'jp-visage', 'eric-palace-lagoon', 'laser-lab', 'alpine-sled', 'eric-biolum-grove',
-  'eric-sun-observatory', 'honey-hood', 'doug-cassette-station', 'frostfire-hollow', 'eric-starlight-pavilion'];
+  'eric-singing-dunes', 'honey-hood', 'doug-cassette-station', 'frostfire-hollow', 'eric-starlight-pavilion', 'eric-sun-observatory'];
 const polished = catalog.filter(room => !hubIds.includes(room.id)).map(room => room.id);
 const circuitVisits = polished.length + hubIds.length * 2;
 
 describe('warp junction network', () => {
-  it('preserves the original room order and junctions while admitting new main-branch rooms', () => {
-    expect(polished.filter(id => originalPolished.includes(id))).toEqual(originalPolished);
+  it('preserves the catalog room order and junctions while admitting new main-branch rooms', () => {
+    expect(polished.filter(id => orderedPolished.includes(id))).toEqual(orderedPolished);
     expect(polished).toEqual(expect.arrayContaining(['eric-ember-havens', 'eric-resonance-hall', 'eric-singing-dunes']));
     for (const [hub, previous] of [['jp-warp-jade', 'jp-abyss'], ['jp-warp-amber', 'eric-biolum-grove'], ['jp-warp-violet', 'eric-starlight-pavilion']]) {
       expect(routeGates(hub, catalog)[0].targetWorldId).toBe(previous);

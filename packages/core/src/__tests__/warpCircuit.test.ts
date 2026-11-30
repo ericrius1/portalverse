@@ -41,11 +41,13 @@ describe('adaptive warp circuit', () => {
   it('keeps Golden Cloud connected and mounts both real doorways', async () => {
     const catalog = verifyCircuit(active);
     expect(roomDoors(observatory.manifest.id, catalog).map(p => p.targetWorldId))
-      .toEqual(['jp-warp-amber', 'eric-ember-havens']);
-    expect(connectedRoomWindow(catalog, 'jp-warp-amber').map(room => room.id)).toContain(observatory.manifest.id);
+      .toEqual(['eric-resonance-hall', 'jp-night-train']);
+    const trainWindow = connectedRoomWindow(catalog, 'jp-night-train').map(room => room.id);
+    expect(trainWindow).toContain(observatory.manifest.id);
+    expect(trainWindow).not.toContain('eric-singing-dunes');
     const room = await RoomInstance.mount(observatory, {} as THREE.WebGPURenderer);
     try {
-      expect(room.portals.map(portal => portal.portal.targetWorldId)).toEqual(['jp-warp-amber', 'eric-ember-havens']);
+      expect(room.portals.map(portal => portal.portal.targetWorldId)).toEqual(['eric-resonance-hall', 'jp-night-train']);
       expect(room.portals.every(portal => portal.group.parent === room.scene && portal.aperture.visible)).toBe(true);
     } finally { room.dispose(); }
   });

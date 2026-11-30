@@ -1241,9 +1241,9 @@ const LULU: NpcSpec = {
 /**
  * The ten Keepers, spread across Eric's rooms in `registry.json` loop order:
  *   - Bioluminescent Redwood Grove (4): Myrrow, Fen, Cairn, Vesper
- *   - Sun Observatory (2): Halcyon, Ermelin
  *   - Ember Havens (2): Juno, Dex
  *   - Starlight Dance Pavilion (2): Dre, Lulu (alongside Soraya, Dex & Ermelin live on stage)
+ *   - Sun Observatory (2): Halcyon, Ermelin
  * Palace Lagoon hosts none (Soraya, Solenne, Keola and Nori left it, so the room loads lighter).
  */
 export const NPC_LIST: readonly NpcSpec[] = [
@@ -1251,12 +1251,12 @@ export const NPC_LIST: readonly NpcSpec[] = [
   FEN,
   CAIRN,
   VESPER,
-  HALCYON,
-  ERMELIN,
   JUNO,
   DEX,
   DRE,
   LULU,
+  HALCYON,
+  ERMELIN,
 ];
 
 /** Not a Keeper any more, but still dancing on the Starlight Pavilion's stage (its dancers read her spec). */

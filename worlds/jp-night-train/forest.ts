@@ -47,10 +47,19 @@ export interface ForestLayerSpec {
 }
 
 export const FOREST_LAYERS: readonly [ForestLayerSpec, ForestLayerSpec, ForestLayerSpec] = [
-  { id: 0, x: 7.8, h: 14.0, period: 240, rightPhase: 0.39, shadowWeight: 0.96, color: [0.0012, 0.0018, 0.0038] },
-  { id: 1, x: 15.2, h: 20.0, period: 340, rightPhase: 0.61, shadowWeight: 0.84, color: [0.0028, 0.0046, 0.0105] },
-  { id: 2, x: 29.0, h: 26.0, period: 460, rightPhase: 0.27, shadowWeight: 0.0, color: [0.0055, 0.0092, 0.0205] },
+  { id: 0, x: 7.8, h: 14.0, period: 240, rightPhase: 0.39, shadowWeight: 0.96, color: [0.0007, 0.0010, 0.0018] },
+  { id: 1, x: 15.2, h: 20.0, period: 340, rightPhase: 0.61, shadowWeight: 0.84, color: [0.0007, 0.0010, 0.0018] },
+  { id: 2, x: 29.0, h: 26.0, period: 460, rightPhase: 0.27, shadowWeight: 0.0, color: [0.0007, 0.0010, 0.0018] },
 ] as const;
+
+/** Number of period repeats tiled per layer so controllable `treeRange` reaches ±320 m seamlessly. */
+export const LAYER_TILE_REPS: readonly [number, number, number] = [3, 2, 2] as const;
+
+/** Shared 1:1 aspect-ratio geometry for the 360° distant horizon ridge treeline stamped into `forestTex.a`. */
+export const RIDGE_WRAPS = 4;
+export const RIDGE_ANG_H = 0.055;
+const RIDGE_TEX_H = 26.0;
+const RIDGE_PERIOD = (RIDGE_TEX_H * ((Math.PI * 2) / RIDGE_WRAPS)) / RIDGE_ANG_H;
 
 /** 4096×256 gives ~5.8 cm/px horizontal & ~5.5 cm/px vertical on Layer 0 so tiny broadleaf leaf gaps stay razor sharp. */
 export const FOREST_TEX_W = 4096;
@@ -268,14 +277,57 @@ function drawEmbankmentBrushCanvas(ctx: CanvasRenderingContext2D, w: number, h: 
 
 let sharedScratchCanvas: HTMLCanvasElement | null = null;
 
-function renderLayerToChannel(
-  layer: ForestLayerSpec,
+/** Distant 360° mountain-ridge treeline layout stamped into channel A (3) of `forestTex` at exact 1:1 sky aspect. */
+function generateRidgeTrees(density = 1): SilhouetteTree[] {
+  const clamped = Math.max(0, Math.min(2, density));
+  if (clamped <= 0.001) return [];
+  const rng = makeRng(42071);
+  const out: SilhouetteTree[] = [];
+  // Staggered conifer & oak ridge copses with scenic clear saddles so moonlight & stars filter through
+  const zones: readonly [number, number, number, number, number, number, number][] = [
+    [0.00, 0.25, 48, 0.62, 0.24, 0.34, 0.94],
+    [0.28, 0.44, 24, 0.48, 0.28, 0.28, 0.80],
+    [0.48, 0.77, 56, 0.64, 0.22, 0.36, 0.96],
+    [0.81, 0.97, 28, 0.52, 0.28, 0.30, 0.86],
+  ];
+  for (const [u0, u1, count, sProb, pProb, hMin, hMax] of zones) {
+    for (let i = 0; i < count; i++) {
+      const t = count > 1 ? (i + (rng() - 0.5) * 0.75) / (count - 1) : 0.5;
+      const u = ((u0 + Math.min(1, Math.max(0, t)) * (u1 - u0)) % 1 + 1) % 1;
+      const spriteIdx = pickSprite(rng, sProb, pProb);
+      const sp = TREE_SPRITES[spriteIdx];
+      const height = RIDGE_TEX_H * (hMin + rng() * (hMax - hMin));
+      const width = height * sp.aspect * (0.95 + rng() * 0.10);
+      const flipX = rng() < 0.5;
+      const seed = rng();
+      const keepRank = rng();
+      if (clamped < 1 && keepRank >= clamped) continue;
+      out.push({ u, spriteIdx, height, width, flipX, seed });
+    }
+  }
+  if (clamped > 1) {
+    const extraRng = makeRng(91237);
+    const extraKeep = Math.round(96 * (clamped - 1));
+    for (let i = 0; i < extraKeep; i++) {
+      const spriteIdx = pickSprite(extraRng, 0.60, 0.24);
+      const sp = TREE_SPRITES[spriteIdx];
+      const height = RIDGE_TEX_H * (0.34 + extraRng() * 0.58);
+      const width = height * sp.aspect * (0.95 + extraRng() * 0.10);
+      out.push({ u: extraRng(), spriteIdx, height, width, flipX: extraRng() < 0.5, seed: extraRng() });
+    }
+  }
+  return out;
+}
+
+function renderTreesToChannel(
+  trees: readonly SilhouetteTree[],
+  period: number,
+  layerH: number,
   out: Uint8Array,
-  channel: 0 | 1 | 2,
-  density = 1,
+  channel: 0 | 1 | 2 | 3,
   atlasImg: HTMLImageElement | null = loadedAtlasImage,
+  brushLayer?: ForestLayerSpec,
 ): void {
-  const trees = generateLayerTrees(layer, density);
   const W = FOREST_TEX_W;
   const H = FOREST_TEX_H;
 
@@ -290,10 +342,10 @@ function renderLayerToChannel(
       ctx.clearRect(0, 0, W, H);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      drawEmbankmentBrushCanvas(ctx, W, H, layer);
+      if (brushLayer) drawEmbankmentBrushCanvas(ctx, W, H, brushLayer);
 
-      const sx = W / layer.period;
-      const sy = (H - 4) / layer.h;
+      const sx = W / period;
+      const sy = (H - 4) / layerH;
       for (const tr of trees) {
         const sp = TREE_SPRITES[tr.spriteIdx];
         const cx = tr.u * W;
@@ -328,19 +380,20 @@ function renderLayerToChannel(
 
   // Headless / Vitest fallback: pure-JS rasterization of the same copse placements + lacy leaf dapple
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+  const floorH = brushLayer ? 0.45 : 0;
   for (let y = 0; y < H; y++) {
-    const hy = ((y + 0.5) / H) * layer.h;
+    const hy = ((y + 0.5) / H) * layerH;
     const row = y * W * 4;
     for (let x = 0; x < W; x++) {
-      const s = ((x + 0.5) / W) * layer.period;
-      let occ = hy < 0.45 ? 1 : 0;
+      const s = ((x + 0.5) / W) * period;
+      let occ = hy < floorH ? 1 : 0;
       if (occ < 1) {
         for (let i = 0; i < trees.length; i++) {
           const tr = trees[i];
           if (hy > tr.height) continue;
-          let dz = s - tr.u * layer.period;
-          if (dz > layer.period * 0.5) dz -= layer.period;
-          if (dz < -layer.period * 0.5) dz += layer.period;
+          let dz = s - tr.u * period;
+          if (dz > period * 0.5) dz -= period;
+          if (dz < -period * 0.5) dz += period;
           const adz = Math.abs(dz);
           if (adz > tr.width * 0.65) continue;
           if (hy < tr.height * 0.34 && adz < tr.width * 0.05) {
@@ -371,6 +424,16 @@ function renderLayerToChannel(
   }
 }
 
+function renderLayerToChannel(
+  layer: ForestLayerSpec,
+  out: Uint8Array,
+  channel: 0 | 1 | 2,
+  density = 1,
+  atlasImg: HTMLImageElement | null = loadedAtlasImage,
+): void {
+  renderTreesToChannel(generateLayerTrees(layer, density), layer.period, layer.h, out, channel, atlasImg, layer);
+}
+
 let cachedSilhouettePixels: Uint8Array | null = null;
 let cachedUsedAtlas = false;
 
@@ -385,12 +448,12 @@ export interface LayerCardBuffers {
   tile: Float32Array;
 }
 
-/** Upper bound on instances per layer (both sides combined) at max `treeDensity = 2.0`. */
-export const MAX_LAYER_CARDS: readonly [number, number, number] = [200, 260, 400] as const;
+/** Upper bound on tiled instances per layer (both sides × `LAYER_TILE_REPS`) at max `treeDensity = 2.0`. */
+export const MAX_LAYER_CARDS: readonly [number, number, number] = [560, 500, 800] as const;
 
 /**
- * Populate GPU instanced card attributes for both sides of a forest layer from the exact same seeded copse layout
- * that paints `forestTex` — keeping Plane, Cross (+), Billboarded visuals and moonlight shadows 1:1 aligned.
+ * Populate GPU instanced card attributes for both sides of a forest layer (tiled across `LAYER_TILE_REPS` periods so
+ * `treeRange` extends smoothly up to ±320 m ahead/behind) from the exact same seeded copse layout that paints `forestTex`.
  */
 export function fillLayerCardBuffers(
   layer: ForestLayerSpec,
@@ -400,6 +463,7 @@ export function fillLayerCardBuffers(
   tileOut: Float32Array,
 ): number {
   const trees = generateLayerTrees(layer, density);
+  const reps = LAYER_TILE_REPS[layer.id];
   const maxInst = Math.floor(posOut.length / 4);
   const jitterSpan = layer.id === 0 ? 4.6 : layer.id === 1 ? 8.4 : 14.0;
   let idx = 0;
@@ -407,11 +471,10 @@ export function fillLayerCardBuffers(
   for (const side of [-1, 1] as const) {
     const phase = side > 0 ? layer.rightPhase : 0;
     const rng = makeRng(8821 + layer.id * 3571 + (side > 0 ? 104729 : 0));
-    for (let i = 0; i < trees.length && idx < maxInst; i++) {
+    for (let i = 0; i < trees.length; i++) {
       const tr = trees[i];
       const sp = TREE_SPRITES[tr.spriteIdx];
       const uTrack = (((tr.u - phase) % 1) + 1) % 1;
-      const baseS = uTrack * layer.period;
       // Organic lateral depth variation inside each copse (kept well outside the rails in the vertex shader)
       const latJitter = (rng() - 0.5) * jitterSpan;
       // 90°-symmetric `+` cross orientation so adjacent trees never all turn edge-on simultaneously
@@ -420,36 +483,39 @@ export function fillLayerCardBuffers(
       const cellH = tr.height / sp.drawH;
       const flip = (tr.flipX ? -1 : 1) * (side > 0 ? -1 : 1);
 
-      const p4 = idx * 4;
-      posOut[p4] = baseS;
-      posOut[p4 + 1] = side;
-      posOut[p4 + 2] = latJitter;
-      posOut[p4 + 3] = yaw;
+      for (let rep = 0; rep < reps && idx < maxInst; rep++) {
+        const baseS = (uTrack + rep) * layer.period;
+        const p4 = idx * 4;
+        posOut[p4] = baseS;
+        posOut[p4 + 1] = side;
+        posOut[p4 + 2] = latJitter;
+        posOut[p4 + 3] = yaw;
 
-      sizeOut[p4] = cellW;
-      sizeOut[p4 + 1] = cellH;
-      sizeOut[p4 + 2] = sp.trunkU;
-      sizeOut[p4 + 3] = flip;
+        sizeOut[p4] = cellW;
+        sizeOut[p4 + 1] = cellH;
+        sizeOut[p4 + 2] = sp.trunkU;
+        sizeOut[p4 + 3] = flip;
 
-      const t2 = idx * 2;
-      tileOut[t2] = sp.col;
-      tileOut[t2 + 1] = sp.row;
-      idx++;
+        const t2 = idx * 2;
+        tileOut[t2] = sp.col;
+        tileOut[t2 + 1] = sp.row;
+        idx++;
+      }
     }
   }
   return idx;
 }
 
-/** Paint all 3 silhouette forest layers into `out` at the requested `density` (0 = meadow, 1 = default, 2 = dense). */
+/** Paint all 3 forest layers (R/G/B) plus the distant horizon ridge treeline (A) into `out` at `density`. */
 export function paintForestSilhouettePixels(
   out: Uint8Array,
   density = 1,
   atlasImg: HTMLImageElement | null = loadedAtlasImage,
 ): Uint8Array {
-  for (let i = 3; i < out.length; i += 4) out[i] = 255;
   renderLayerToChannel(FOREST_LAYERS[0], out, 0, density, atlasImg);
   renderLayerToChannel(FOREST_LAYERS[1], out, 1, density, atlasImg);
   renderLayerToChannel(FOREST_LAYERS[2], out, 2, density, atlasImg);
+  renderTreesToChannel(generateRidgeTrees(density), RIDGE_PERIOD, RIDGE_TEX_H, out, 3, atlasImg);
   return out;
 }
 
@@ -504,7 +570,7 @@ export function forestTransmittance(
   layerX1 = FOREST_LAYERS[1].x,
   buf = forestSilhouettePixels(),
 ): number {
-  if (Math.abs(moonDir[0]) < 0.04) return 0;
+  if (Math.abs(moonDir[0]) < 1e-4) return 1;
   const side: -1 | 1 = moonDir[0] > 0 ? 1 : -1;
   const invMx = 1 / moonDir[0];
   let trans = 1;

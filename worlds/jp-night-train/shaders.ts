@@ -178,7 +178,8 @@ fn nt_moonWindowVis(p: vec3f, moonDir: vec3f) -> f32 {
  * G = Layer 1 mid-distance pines & mixed woods) at live lateral distances layerX = (nearX, midX).
  */
 fn nt_forestTransmittance(p: vec3f, moonDir: vec3f, travelLayers: vec4f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> f32 {
-  if (abs(moonDir.x) < 0.04) { return 0.0; }
+  // When the moon shines dead-ahead down the open track corridor, rays do not cross the flanking treelines.
+  if (abs(moonDir.x) < 1e-4) { return 1.0; }
   let side = sign(moonDir.x);
   let invMx = 1.0 / moonDir.x;
   let isRight = side > 0.0;
@@ -587,10 +588,11 @@ export const volumeFn = wgslFn(VOLUME, [helpers]);
 
 /**
  * The moonlit night ground under and beside the line: curves ballast, sleepers, and steel rails along the exact same
- * circular arc (`trackCurve = (curvature, anchorZ)`) as the articulated cars and silhouette forest ribbons.
+ * circular arc (trackCurve = (curvature, anchorZ)) as the articulated cars and silhouette forest, with controllable
+ * terrain light (terrainOpt.x), unified horizon mist (terrainOpt.y), and warm carriage window spill (terrainOpt.z).
  */
 const GROUND = /* wgsl */ `
-fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f, trackCurve: vec2f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
+fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f, trackCurve: vec2f, layerX: vec2f, terrainOpt: vec4f, warmCol: vec3f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
   // Transform world (p.x, p.z) into curved-track (lat, arcZ) without float32 cancellation near curvature = 0.
   let k = trackCurve.x;
   let anchorZ = trackCurve.y;
@@ -604,40 +606,61 @@ fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f
     arcZ = anchorZ - atan2(-kz, max(kx, 1e-4)) / k;
   }
 
+  let terrainLight = terrainOpt.x;
+  let terrainMist = terrainOpt.y;
+  let windowSpill = terrainOpt.z;
+
   // (the ground's pattern is periodic over 520 m: travel arrives wrapped, so it never loses precision)
   let P = 520.0;
   let ang = (arcZ - travel) / P * 6.2831853;
   let R = P / 6.2831853;
   let c = vec3f(lat, R * cos(ang), R * sin(ang));
   let ax = abs(lat);
-  var alb = vec3f(0.014, 0.024, 0.015) * (0.6 + 0.8 * nt_noise3(c * vec3f(0.35, 0.08, 0.08)));
-  var spec = vec3f(0.02);
-  var gloss = 20.0;
-  if (ax < 3.0) {
-    // ballast, streaked by the speed
-    alb = vec3f(0.026, 0.025, 0.024) * (0.5 + 0.9 * nt_noise3(c * vec3f(9.0, 0.6, 0.6)));
+  var alb = vec3f(0.020, 0.034, 0.024) * (0.55 + 0.9 * nt_noise3(c * vec3f(0.32, 0.08, 0.08)));
+  var spec = vec3f(0.025);
+  var gloss = 22.0;
+  if (ax < 3.4) {
+    // ballast embankment, streaked by the train's speed
+    let verge = smoothstep(3.4, 2.5, ax);
+    let ballast = vec3f(0.036, 0.035, 0.033) * (0.55 + 0.85 * nt_noise3(c * vec3f(9.0, 0.6, 0.6)));
+    alb = mix(alb, ballast, verge);
     if (ax < 1.7) {
       let sleeper = smoothstep(0.42, 0.5, abs(fract((arcZ - travel) / 0.68) - 0.5));
-      alb = mix(alb, vec3f(0.035, 0.022, 0.014), sleeper);
+      alb = mix(alb, vec3f(0.046, 0.028, 0.018), sleeper);
     }
-    if (abs(ax - 0.95) < 0.04) { alb = vec3f(0.11, 0.12, 0.14); spec = vec3f(0.65, 0.75, 0.9); gloss = 90.0; }
+    if (abs(ax - 0.95) < 0.042) { alb = vec3f(0.14, 0.16, 0.19); spec = vec3f(0.75, 0.85, 1.0); gloss = 95.0; }
   }
   let n = vec3f(0.0, 1.0, 0.0);
   let v = normalize(cam - p);
-  var col = alb * vec3f(0.020, 0.030, 0.055);
+  let dist = length(p.xz - cam.xz);
+  // Subtle nocturnal sky fill + controllable moonlit terrain irradiance (0% = pitch dark, 100% = moody night, 300% = vivid silver meadow)
+  var col = alb * vec3f(0.105, 0.155, 0.255) * (0.08 + 0.92 * terrainLight);
   let md = moon.xyz;
-  if (md.y > 0.02) {
-    let dist = length(p.xz - cam.xz);
+  if (md.y > 0.02 && terrainLight > 0.001) {
     var treeVis = 1.0;
-    if (dist < 110.0) {
+    if (dist < 180.0) {
       // Evaluate forest shadow in curved-track coordinates so shadows hug the curving embankment
       treeVis = nt_forestTransmittance(vec3f(lat, p.y, arcZ), md, travelLayers, layerX, forestTex, forestSmp);
     }
-    col += nt_one(n, v, md, NT_MOON * 0.22 * moon.w * treeVis, alb, spec, gloss);
+    let moonGroundIrr = (0.72 + 0.42 * moon.w) * terrainLight * treeVis;
+    col += nt_one(n, v, md, NT_MOON * moonGroundIrr, alb, spec, gloss);
   }
-  // fading into the dark far off, toward the hills' colour
-  let fade = smoothstep(65.0, 260.0, length(p.xz - cam.xz));
-  return mix(col, vec3f(0.0025, 0.004, 0.009), fade);
+  // Soft warm carriage window pools spilling onto the gravel ballast & verge beside the 3 cars
+  if (windowSpill > 0.001 && abs(arcZ) < NT_END_Z + 1.5 && ax > 1.55 && ax < 14.0) {
+    let cz = nt_car(arcZ);
+    if (abs(cz.x) < NT_CAR_HALF) {
+      let b = nt_bay(cz.x);
+      let bayPool = smoothstep(NT_WIN_W * 0.72, NT_WIN_W * 0.15, abs(b.x));
+      let latFall = exp(-(ax - 1.55) * 0.34) * smoothstep(1.55, 2.25, ax);
+      col += alb * warmCol * (0.55 + 0.65 * bayPool) * latFall * windowSpill * 2.4;
+    }
+  }
+  // Unified horizon mist shared with instanced forest silhouettes & distant forested ridge
+  let fogCol = vec3f(0.0035, 0.0060, 0.0135) * (0.15 + terrainMist * 1.85);
+  let fogAmt = smoothstep(32.0, 240.0, dist) * (0.20 + 0.75 * terrainMist);
+  col = mix(col, fogCol, fogAmt);
+  let horizonEnd = mix(vec3f(0.0007, 0.0010, 0.0018), fogCol, 0.20 + 0.75 * terrainMist);
+  return mix(col, horizonEnd, smoothstep(220.0, 355.0, dist));
 }
 `;
 export const groundFn = wgslFn(GROUND, [helpers]);

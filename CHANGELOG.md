@@ -2,6 +2,77 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## A lighter neighbor for The Lamplight Limited (2026-11-29)
+
+### Changed
+
+- Swapped Golden Cloud Observatory and The Singing Dunes in the catalog. The train now connects to the Observatory and Coral Reef Walk. The Dunes connect to the Amber Warp Room and Ember Havens.
+
+### Design & engineering decisions
+
+- This swap moves the Dunes outside the train's two-room preload range. Looking through the rear carriage door from the same spot in local Chrome WebGPU at 1280 × 577, 100 warmed frames measured 19.0 ms median with the Dunes and 12.4 ms with the Observatory, timed through GPU completion.
+
+## The Lamplight Limited end-car doorways (2026-11-29)
+
+### Changed
+
+- The entrance and exit fill the brass-framed doors at the two ends of the train. Their windows and crossing triggers follow each carriage through bends, pitch, and suspension roll. Arrivals step into the saloon, and the observation decks stay outside the walkable route.
+
+### Design & engineering decisions
+
+- A third-person traveller transfers when their feet cross the sill. The chase camera can trail inside the car without requiring extra walking space on the deck. Incoming travellers land in the aisle so the wider openings in neighboring rooms can feed the narrow train doors.
+
+## The Lamplight Limited rejoins the room loop (2026-11-29)
+
+### Changed
+
+- Restored the entrance and exit portals on the observation platforms. Both ends use the catalog route and preload their neighboring rooms.
+- Deactivated the Lamplight tuning panel and exterior orbit controls. The room opens with the selected interior preset and still offers the contextual window-seat prompts.
+
+### Design & engineering decisions
+
+- The train already had a place in the catalog. Removing its standalone override reconnects it as the route changes. A single source flag preserves the tuning tools and their saved settings for future editing.
+
+## The Lamplight Limited window seats and forest depth (2026-11-29)
+
+### Added
+
+- Point at a nearby bench or table and press E to sit by its window. The eye follows the carriage as it sways. Pan through 180° or tilt down toward the upholstery, then press E again to return to the aisle.
+
+### Changed
+
+- New visits without saved settings and the Reset button use the 3500 K cabin preset with 55% billboard forest density, a 320 m range and 36% mist.
+
+### Fixed
+
+- Foreground foliage now occludes distant, mist-lit trees even when both trees belong to the same instanced draw.
+
+### Design & engineering decisions
+
+- Tree pixels write depth according to their atlas coverage. This keeps gaps between branches open and preserves the fade at the edge of the forest without sorting every tree as the train moves.
+- Each window view starts facing the scenery. Its pan extends into the carriage so the player can look back at the table and seat. Selecting a table chooses the facing bench closest along the aisle.
+
+## The Lamplight Limited: warp-room starfield sky, forested horizon ridge, unified terrain fog & external camera (2026-11-29)
+
+### Added
+
+- **Warp-room pixel-sharp starfield sky + forested distant ridge (`worlds/jp-night-train/sky.ts`, `forest.ts`, `index.ts`):**
+  - Replaced the blocky procedural grid stars with the warp room's exact screen-pixel Gaussian cube-sphere starfield (`deepSky.ts`: 3 magnitude layers, Mitchell Charity blackbody star tints, subtle Milky Way home band & dark dust rift, and sparse distant galaxies — without the giant spinning foreground galaxy), rotating smoothly with valley heading while preserving the live full moon, silver atmospheric corona, and Early-Z rejection behind train geometry.
+  - Stamped a seamless 360° mountain-ridge woodland silhouette from `trees-atlas.png` into the unused alpha channel (`forestTex.a`, zero extra GPU textures) and sampled it along the crest of the rolling valley ridge so silhouetted spruces, woodland pines, and oaks crown the horizon ahead under the moon and stars.
+- **External train camera views (`worlds/jp-night-train/controls.ts`, `index.ts`):**
+  - Added a **Camera** radio selector (`Inside`, `Exterior`, `Ahead`) to **Lamplight Controls** with left-drag 360° orbit (up to near top-down) and scroll-wheel zoom (`9–65 m`) directly over the canvas without modifying shared engine code.
+- **Terrain lighting, unified mist & controllable tree spawn range (`worlds/jp-night-train/shaders.ts`, `forest.ts`, `controls.ts`, `index.ts`):**
+  - Added **Terrain** light (`0–300%`, scaling moonlit grass/ballast/sleeper/rail bounce + warm golden carriage window spill beside the 3 cars), **Mist** (`0–100%`, unified atmospheric horizon mist), and **Spawn range** (`80–320 m`, tiling all 3 instanced tree layers out to `±320 m` with vertex culling and smooth outer fade).
+  - Repacked **Lamplight Controls** into a compact 2-column brass-and-obsidian panel (`11` sliders + `2` radio rows) sitting cleanly above Chat with zero scrollbar.
+
+### Fixed
+
+- **Eliminated light-colored background trees floating over darker ground (`worlds/jp-night-train/forest.ts`, `index.ts`, `shaders.ts`, `sky.ts`):**
+  - Replaced hardcoded bright Layer 1/2 tint colors with a single dark ink silhouette base blended into the exact same distance-based `fogCol` shared by `nt_ground`, instanced trees, and the distant ridge, guaranteeing background trees never read lighter than the terrain beneath them.
+- **Fixed horizon ridge aspect ratio & ground blackout on head-on moon crossings (`worlds/jp-night-train/forest.ts`, `sky.ts`, `shaders.ts`):**
+  - Locked `RIDGE_PERIOD` to `RIDGE_WRAPS` and `RIDGE_ANG_H` so horizon ridge pines and oaks render at exact `1:1` aspect instead of stretching horizontally.
+  - Changed `nt_forestTransmittance`'s near-zero `moonDir.x` guard from returning `0.0` to `1.0` (`< 1e-4`), fixing the sudden multi-second valley ground blackout whenever a bend pointed the train straight toward the moon.
+
 ## The Lamplight Limited: directional moonlight, curved rails & flat parallax silhouette forest (2026-11-29)
 
 ### Added
