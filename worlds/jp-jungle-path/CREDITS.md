@@ -16,3 +16,7 @@ All geometry, foliage, leaf mottling and dirt shading are original procedural co
 Individual smooth-edged, hanging blades interpret the reference's leaf silhouettes.
 Seven offset, perforated foliage screens use the user's layered architectural analogy;
 no image, cutout, model, or texture from the painting is included in the room.
+
+## Field recording
+
+“Coqui Frogs.wav” by tombenedict. Jungle Path uses a 150-second excerpt with a crossfaded loop, reduced level and stereo MP3 encoding. [Original recording](https://freesound.org/s/397998/) · [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)

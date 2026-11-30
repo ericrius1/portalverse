@@ -37,9 +37,14 @@ describe('soundtrack mixing', () => {
   });
 
   it('gives each room a song of its own stems, loudest first', () => {
-    expect(stemsFor(vibeFor('jp-abyss'))).toEqual(['abyss-bed', 'abyss-motif']);
-    expect(stemsFor(vibeFor('jp-apartment'))[0]).toBe('lofi-bed');
+    expect(stemsFor(vibeFor('eric-palace-lagoon'))).toEqual(['golden-bed', 'lagoon-bed', 'shimmer-bells']);
     expect(stemsFor(vibeFor('unknown-room')).length).toBeGreaterThan(0);
+  });
+
+  it('keeps shared music out of JP-owned rooms, including rooms without a jp prefix', () => {
+    for (const room of rooms.filter(room => room.owner === 'jpwhitaker')) {
+      expect(stemsFor(vibeFor(room.id)), room.id).toEqual([]);
+    }
   });
 
   it('drops the next song on a beat after a short sweep', () => {

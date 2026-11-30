@@ -89,11 +89,14 @@ export class Soundtrack {
   private muted: boolean;
   private disposed = false;
   private readonly format: keyof AssetEntry;
+  private readonly roomAmbience: Readonly<Record<string, string>>;
+  private ambience?: HTMLAudioElement;
 
   /**
    * Music is opt-in for each page visit. `silent` forces zero output for automated tests.
    */
-  constructor(opts: { muted?: boolean; silent?: boolean } = {}) {
+  constructor(opts: { muted?: boolean; silent?: boolean; roomAmbience?: Readonly<Record<string, string>> } = {}) {
+    this.roomAmbience = opts.silent ? {} : opts.roomAmbience ?? {};
     this.ctx = new AudioContext({ latencyHint: 'playback' });
     this.muted = opts.muted ?? true;
     const probe = typeof Audio !== 'undefined' ? new Audio() : null;
@@ -189,12 +192,14 @@ export class Soundtrack {
     if (!this.muted && document.visibilityState === 'visible') void this.ctx.resume();
     if (this.currentRoom && !this.deck) this.deck = this.createDeck(this.currentRoom, this.ctx.currentTime + 0.1, false);
     this.applyMasterLevel(2);
+    this.syncAmbience();
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (!muted && this.started && document.visibilityState === 'visible') void this.ctx.resume();
     this.applyMasterLevel(muted ? 0.4 : 1.5);
+    this.syncAmbience();
     if (muted) window.setTimeout(() => { if (this.muted) void this.ctx.suspend(); }, 600);
   }
 
@@ -210,6 +215,7 @@ export class Soundtrack {
   enterRoom(roomId: string): void {
     if (roomId === this.currentRoom) return;
     this.currentRoom = roomId;
+    this.syncAmbience();
     if (!this.started || this.disposed) return;
     const now = this.ctx.currentTime;
     const old = this.deck;
@@ -286,6 +292,7 @@ export class Soundtrack {
 
   dispose(): void {
     this.disposed = true;
+    this.syncAmbience();
     document.removeEventListener('visibilitychange', this.onVisibility);
     void this.ctx.close();
   }
@@ -293,7 +300,28 @@ export class Soundtrack {
   private readonly onVisibility = (): void => {
     if (document.visibilityState === 'hidden') void this.ctx.suspend();
     else if (this.started && !this.muted) void this.ctx.resume();
+    this.syncAmbience();
   };
+
+  // Long field recordings stream at their own tempo. Their playback level is set in the asset.
+  private syncAmbience(): void {
+    const url = this.currentRoom && !this.disposed ? this.roomAmbience[this.currentRoom] : undefined;
+    if (this.ambience && this.ambience.getAttribute('src') !== url) {
+      this.ambience.pause();
+      this.ambience.removeAttribute('src');
+      this.ambience.load();
+      this.ambience = undefined;
+    }
+    if (!url || !this.started || this.muted || document.hidden) {
+      this.ambience?.pause();
+      return;
+    }
+    const loop = this.ambience ??= new Audio(url);
+    loop.loop = true;
+    void loop.play().catch(error => {
+      if (error.name !== 'AbortError' && error.name !== 'NotAllowedError') console.warn('Room ambience playback failed', error);
+    });
+  }
 
   private stemLevel(vibeLevel: number, id: StemId, phrase: Record<StemId, number>): number {
     return vibeLevel * phrase[id] * motionMultiplier(STEM_ROLES[id], this.moveNorm);

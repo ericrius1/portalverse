@@ -1,5 +1,5 @@
 /**
- * Track curves and per-car suspension jiggle for The Lamplight Limited.
+ * Track curves and per-car suspension jiggle for night-train.
  *
  * The suspension feel adapts the 3-layer motion model from PodcatTrainBackground (smooth C² value-noise sway,
  * high-frequency rail rattle, and smooth-onset damped-rebound rail-joint bumps) into 3D rigid-body kinematics

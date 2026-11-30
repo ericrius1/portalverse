@@ -2,6 +2,63 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Standing book inspection aboard night-train (2026-11-30)
+
+### Changed
+
+- Renamed the room to night-train and hid the tuning panel. From beside the middle-car table, press E over the book to lift it closed, drag to rotate, then press E to take the nearest bench and read. Escape returns it to the table.
+- Choosing to read eases the camera into the window seat facing the opposite bench. The book opens as the player settles, with the window still in peripheral view.
+- Inset the inside title design to leave a wider paper margin around its double border.
+
+### Design & engineering decisions
+
+- The resting cover, spine and page edges use the carriage’s window and passing-tree shadows and flickering lamp lighting. Picking the book up switches to its inspection and reading materials.
+
+## The Lamplight Limited’s tuned preset (2026-11-30)
+
+### Changed
+
+- New visits and the tuning panel’s Reset action use JP’s preset with 50% cabin dimness, 118% horizon brightness, 2 mm of spine relief and 48% leather grain size.
+
+### Design & engineering decisions
+
+- The hidden tuning panel keeps its Reset preset for future editing. The room uses JP’s chosen lighting and binding settings on every visit.
+
+## Coquí ambience in Jungle Path (2026-11-30)
+
+### Changed
+
+- Removed the shared soundtrack stems from all 18 JP-owned rooms. Jungle Path now plays tombenedict’s coquí field recording when sound is enabled.
+
+### Design & engineering decisions
+
+- A 150-second stereo MP3 streams only during a visit to Jungle Path. A four-second crossfade joins the loop, and a 9 dB reduction keeps the frogs in the background. The sound toggle and tab visibility control playback.
+
+## Live lighting and book tuning aboard The Lamplight Limited (2026-11-30)
+
+### Changed
+
+- Restored the Lamplight Controls panel. Horizon brightness, hue and saturation now control a band of light above the treeline that fades out at 30° elevation. The book starts with finer leather grain and has live sliders for grain size and the raised spine strip.
+
+### Design & engineering decisions
+
+- The horizon glow is independent of moonlight so the view through either window can be tuned while preserving the stars overhead. Grain size adjusts the fine leather texture while the larger wear marks and foil artwork stay in place. Spine relief sets how far the plain leather strip stands proud of the cover, from flush to 6 mm, on the table and in hand. Page-block thickness is fixed. Horizon saturation defaults to 12% for a muted tint.
+
+## An illustrated book aboard The Lamplight Limited (2026-11-30)
+
+### Added
+
+- A green leather copy of Robert Louis Stevenson's *The Bottle Imp* rests on a central window table in Aurora. Sit on either bench, point at the cover and click to read the complete story with its eight illustrated plates. The book lifts into your hands and stays below your sightline as you look around the carriage or out the window. Right-drag to rotate it, use the arrow keys to turn pages, and press E to put it back. The controls appear along the bottom while reading.
+
+### Changed
+
+- A narrow rectangular strip of plain leather spans the outside spine. Both boards use separate, untiled samples of the same photographed leather with understated brown and dark green wear. The page stacks meet at a mitered seam to keep leather out of the gutter and eliminate overlapping faces at the ends. The text and plates sit on lightly yellowed, fine-grained paper. Multiply blending lets the paper show through the white areas of the engravings in both reading views.
+- The binding uses the supplied Cassell cover artwork in gold foil. The open pages meet at 165° while held, including during inspection and page turns.
+
+### Design & engineering decisions
+
+- Wawa Sensei's skinned page turn runs on the train's renderer. The reader reuses one turning leaf and keeps only the visible page textures, so the neighboring rooms need only draw a closed book. The pickup and return follow Yuna’s iPod interaction, with separate input for head movement and book rotation. Large print reflows the current spread and displays the locally bundled illustrations at reading size.
+
 ## A lighter neighbor for The Lamplight Limited (2026-11-29)
 
 ### Changed

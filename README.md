@@ -91,7 +91,7 @@ The default route contains **19 polished rooms plus 3 warp rooms** (22 unique lo
 | Starlight Dance Pavilion | Eric | A celestial dance stage with performers, spells and interactive props. |
 | Resonance Hall | Eric | A vaulted hall where a pianist’s notes form visible wavefronts and a thermostat changes the acoustics. |
 | Golden Cloud Observatory | Eric | A marble-and-brass bridge above clouds and beneath rotating armillary rings. |
-| The Lamplight Limited | JP | Three moonlit saloon cars with window seats and working portals in the end doors. |
+| night-train | JP | Three moonlit saloon cars with window seats and working portals in the end doors. |
 
 ### Room map and looping rules
 
@@ -120,7 +120,7 @@ flowchart LR
   pavilion["Starlight Pavilion"]
   hall["Resonance Hall"]
   dunes["Singing Dunes"]
-  train["The Lamplight Limited"]
+  train["night-train"]
 
   reef --> jungle
   jungle --> jade
@@ -176,7 +176,7 @@ Reef → Jungle → Jade (west→east) → Apartment → Relay → Abyss
      → Laser → Alpine → Redwood Grove → Amber (entrance→exit)
      → Singing Dunes → Ember Havens → Honey → Violet (west→east) → Sector 9
      → Frostfire → Starlight → Violet (entrance→exit) → Resonance Hall
-     → Observatory → Lamplight Limited → Reef
+     → Observatory → night-train → Reef
 ```
 
 There are **no direct warp-to-warp links**. The normal room order is preserved while the junctions make it possible to change course. Add rooms anywhere in the registry, including between existing portal neighbors or at the end: the session rebuilds both directions of every connection. Each warp room declares a `warpJunction.sideAfter` anchor for its second visit, rather than hard-coding links on neighboring rooms. If an anchor is removed, a free gap is selected deterministically. [registry.json](./registry.json) defines the connections, [warpCircuit.ts](./packages/core/src/portal/warpCircuit.ts) generates reciprocal links, [routeNetwork.ts](./packages/core/src/portal/routeNetwork.ts) defines opposite doors and nearby rooms, and [warpRooms.test.ts](./packages/core/src/__tests__/warpRooms.test.ts) verifies the complete circuit from every doorway.

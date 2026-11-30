@@ -1,8 +1,13 @@
 import * as THREE from 'three/webgpu';
-import type { WorldContext } from '@portalverse/core/types';
+import type { PlayerView, WorldContext } from '@portalverse/core/types';
 import { BAYS, BENCH, BODY, CAR_LEN, CAR_PITCH, TABLE, bayCentre, carLocal } from './layout';
+import { BOOK_BAY, makeTableBook } from './book/model';
+import type { TableMaterial } from './book/binding';
+import { subscribeTrainControls } from './controls';
+import { openReader } from './book/reader';
 
 const REACH = 2;
+const SEAT_SETTLE_SECONDS = 0.9;
 const SEATED_EYE = BENCH.seat + 0.78;
 
 interface SeatTarget {
@@ -48,54 +53,101 @@ export function pickWindowSeat(ray: THREE.Ray, feet: THREE.Vector3, hit: THREE.V
   return nearest;
 }
 
-export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[], inside: () => boolean) {
+export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[], inside: () => boolean, tableMaterial: TableMaterial) {
+  const book = makeTableBook(cars[1], tableMaterial);
+  ctx.onDispose(book.dispose);
+  ctx.onDispose(subscribeTrainControls(({ spineReliefMm, grainSize }) => book.setBinding(spineReliefMm, grainSize)));
   const canvas = ctx.renderer.domElement;
   const cursor = new THREE.Vector2();
   const aim = new THREE.Vector2();
   const raycaster = new THREE.Raycaster();
+  const carRay = new THREE.Ray();
   const inverse = new THREE.Matrix4();
   const feet = new THREE.Vector3(), hit = new THREE.Vector3();
   const localEye = new THREE.Vector3();
   const head = new THREE.Euler(0, 0, 0, 'YXZ');
+  let settling: { eye: THREE.Vector3; rotation: THREE.Quaternion; elapsed: number; onArrival: () => void } | undefined;
   let hovered = false;
   let carIndex = 0;
   let release: (() => void) | undefined;
+  let releaseInspection: (() => void) | undefined;
+  let atBookTable = false;
+  let closeReader: (() => void) | undefined;
   let centerYaw = 0;
   let prompt: HTMLDivElement | undefined;
 
-  function pick() {
-    const player = ctx.player;
-    if (!player?.inputEnabled || !player.grounded || !inside()) return null;
+  function aimFromPointer(camera: THREE.PerspectiveCamera) {
     if (document.pointerLockElement === canvas) {
       aim.set(0, 0);
     } else {
-      if (!hovered) return null;
+      if (!hovered) return false;
       const bounds = canvas.getBoundingClientRect();
       aim.set((cursor.x - bounds.left) / bounds.width * 2 - 1, 1 - (cursor.y - bounds.top) / bounds.height * 2);
     }
+    camera.updateMatrixWorld();
+    raycaster.setFromCamera(aim, camera);
+    return true;
+  }
+
+  function onBook() {
+    const player = ctx.player;
+    if (!atBookTable || !release || !player?.inputEnabled || !aimFromPointer(player.camera)) return false;
+    return !!book.hitCover(raycaster);
+  }
+
+  function pick() {
+    const player = ctx.player;
+    if (!player?.inputEnabled || !player.grounded || !inside() || !aimFromPointer(player.camera)) return null;
     const car = carLocal(player.position.z).car;
     carIndex = car + 1;
     const group = cars[carIndex];
     group.updateWorldMatrix(true, false);
     inverse.copy(group.matrixWorld).invert();
-    player.camera.updateMatrixWorld();
-    raycaster.setFromCamera(aim, player.camera);
-    return pickWindowSeat(raycaster.ray.applyMatrix4(inverse), feet.copy(player.position).applyMatrix4(inverse), hit);
+    carRay.copy(raycaster.ray).applyMatrix4(inverse);
+    feet.copy(player.position).applyMatrix4(inverse);
+    const seat = pickWindowSeat(carRay, feet, hit);
+    if (carIndex === 1) {
+      const cover = book.hitCover(raycaster);
+      if (cover && Math.hypot(player.position.x - cover.point.x, player.position.z - cover.point.z) <= REACH) {
+        const obstruction = seat && carRay.intersectBox(seat.box, hit);
+        if (!obstruction || carRay.origin.distanceTo(obstruction) >= cover.distance) return 'book';
+      }
+    }
+    return seat;
   }
 
-  ctx.onUpdate(() => {
+  function updateHeldCamera(camera: THREE.PerspectiveCamera, dt: number) {
+    const group = cars[carIndex];
+    camera.position.copy(localEye);
+    camera.quaternion.setFromEuler(head);
+    const move = settling;
+    if (move) {
+      move.elapsed += dt;
+      const t = THREE.MathUtils.smootherstep(move.elapsed, 0, SEAT_SETTLE_SECONDS);
+      camera.position.lerpVectors(move.eye, localEye, t);
+      camera.quaternion.slerp(move.rotation, 1 - t);
+      if (t === 1) settling = undefined;
+    }
+    group.localToWorld(camera.position);
+    camera.quaternion.premultiply(group.quaternion);
+    camera.updateMatrixWorld();
+    if (move && !settling) move.onArrival();
+  }
+
+  ctx.onUpdate((dt) => {
     if (!prompt) return;
     const player = ctx.player;
-    if (!inside()) release?.();
-    if (release && player) {
-      const group = cars[carIndex];
-      group.localToWorld(player.camera.position.copy(localEye));
-      player.camera.quaternion.setFromEuler(head).premultiply(group.quaternion);
-      player.camera.updateMatrixWorld();
+    if (!inside()) { releaseInspection?.(); release?.(); }
+    if ((release || releaseInspection) && player) updateHeldCamera(player.camera, dt);
+    if (player) book.update(dt, player.camera);
+    if (closeReader) {
+      prompt.classList.add('hidden');
+      return;
     }
-    const visible = !!player?.inputEnabled && !!(release || pick());
+    const target = release ? null : pick();
+    const visible = !!player?.inputEnabled && !!(release || target);
     prompt.classList.toggle('hidden', !visible);
-    const message = release ? 'Press E to stand up' : 'Press E to sit down';
+    const message = target === 'book' ? 'Press E to examine The Bottle Imp' : onBook() ? 'Click to pick up The Bottle Imp' : release ? 'Press E to stand up' : 'Press E to sit down';
     if (visible && prompt.textContent !== message) prompt.textContent = message;
   });
 
@@ -112,8 +164,76 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       cursor.set(e.clientX, e.clientY);
     };
     const leave = () => { hovered = false; };
+    const sit = (player: PlayerView, side: number, bayZ: number, bench: number) => {
+      atBookTable = carIndex === 1 && side === 1 && bayZ === BOOK_BAY;
+      const f = bench || (feet.z >= bayZ ? 1 : -1);
+      // Bias the arc toward the facing bench. One end looks into the saloon, the other along the glass.
+      const forward = f > 0 ? 0 : Math.PI;
+      centerYaw = forward - side * f * Math.PI / 6;
+      head.set(0, forward - side * f * Math.PI * 0.40, 0);
+      localEye.set(side * (BODY.halfW - 0.22), SEATED_EYE, bayZ + f * (BENCH.front + 0.09));
+      release = player.holdPosition([localEye.x, 0, localEye.z + (carIndex - 1) * CAR_PITCH], forward, (dyaw, dpitch) => {
+        head.y = THREE.MathUtils.clamp(head.y + dyaw, centerYaw - Math.PI / 2, centerYaw + Math.PI / 2);
+        head.x = THREE.MathUtils.clamp(head.x + dpitch, -1.40, 1.25);
+      }, () => { settling = undefined; closeReader?.(); release = undefined; atBookTable = false; });
+    };
+    const endInspectionHold = () => {
+      const end = releaseInspection;
+      releaseInspection = undefined;
+      end?.();
+    };
+    const showBook = (player: PlayerView, takeSeat?: () => void) => {
+      closeReader = openReader(book, canvas, event => {
+        move(event);
+        const player = ctx.player;
+        return player && aimFromPointer(player.camera) ? book.pageUnderRay(raycaster) : 0;
+      }, () => {
+        closeReader = undefined;
+        endInspectionHold();
+      }, onArrival => {
+        // Capture the rendered view before changing holds, which restores the standing camera.
+        const group = cars[carIndex];
+        const eye = group.worldToLocal(player.camera.position.clone());
+        const rotation = group.quaternion.clone().invert().multiply(player.camera.quaternion);
+        takeSeat?.();
+        const forward = localEye.z > BOOK_BAY ? 0 : Math.PI;
+        centerYaw = forward;
+        head.set(0, forward, 0);
+        settling = { eye, rotation, elapsed: 0, onArrival };
+        updateHeldCamera(player.camera, 0);
+      }, !!takeSeat);
+    };
+    const examine = (player: PlayerView) => {
+      const group = cars[1];
+      const nearestBench = feet.z >= BOOK_BAY ? 1 : -1;
+      localEye.copy(feet);
+      localEye.y += 1.65;
+      head.setFromQuaternion(group.quaternion.clone().invert().multiply(player.camera.quaternion), 'YXZ');
+      releaseInspection = player.holdPosition(player.position.toArray(), head.y, (dyaw, dpitch) => {
+        head.y += dyaw;
+        head.x = THREE.MathUtils.clamp(head.x + dpitch, -1.40, 1.25);
+      }, () => {
+        if (releaseInspection) { releaseInspection = undefined; closeReader?.(); }
+      });
+      showBook(player, () => {
+        endInspectionHold();
+        sit(player, 1, BOOK_BAY, nearestBench);
+      });
+    };
+    const read = (e: PointerEvent) => {
+      if (e.button !== 0 || closeReader || !inside()) return;
+      move(e);
+      const player = ctx.player;
+      if (!player || !onBook()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      showBook(player);
+      if (!document.pointerLockElement && e.pointerType === 'mouse') {
+        canvas.requestPointerLock?.()?.catch(() => {});
+      }
+    };
     const key = (e: KeyboardEvent) => {
-      if (e.code !== 'KeyE' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (closeReader || e.code !== 'KeyE' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input,textarea,select'))) return;
       const player = ctx.player;
       if (!player?.inputEnabled || !inside()) return;
@@ -124,27 +244,23 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       if (e.repeat) return;
       if (release) {
         release();
+      } else if (target === 'book') {
+        examine(player);
       } else if (target) {
-        const { side, bayZ } = target;
-        const f = target.bench || (feet.z >= bayZ ? 1 : -1);
-        // Bias the arc toward the facing bench. One end looks into the saloon, the other along the glass.
-        const forward = f > 0 ? 0 : Math.PI;
-        centerYaw = forward - side * f * Math.PI / 6;
-        head.set(0, forward - side * f * Math.PI * 0.40, 0);
-        localEye.set(side * (BODY.halfW - 0.22), SEATED_EYE, bayZ + f * (BENCH.front + 0.09));
-        release = player.holdPosition([localEye.x, 0, localEye.z + (carIndex - 1) * CAR_PITCH], forward, (dyaw, dpitch) => {
-          head.y = THREE.MathUtils.clamp(head.y + dyaw, centerYaw - Math.PI / 2, centerYaw + Math.PI / 2);
-          head.x = THREE.MathUtils.clamp(head.x + dpitch, -1.40, 1.25);
-        }, () => { release = undefined; });
+        sit(player, target.side, target.bayZ, target.bench);
       }
     };
+    canvas.addEventListener('pointerdown', read, true);
     window.addEventListener('pointermove', move);
     canvas.addEventListener('pointerleave', leave);
     document.addEventListener('pointerlockchange', leave);
     window.addEventListener('blur', leave);
     window.addEventListener('keydown', key, true);
     return () => {
+      closeReader?.();
+      book.reset();
       release?.();
+      canvas.removeEventListener('pointerdown', read, true);
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('blur', leave);

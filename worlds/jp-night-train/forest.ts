@@ -1,5 +1,5 @@
 /**
- * Layered moonlit silhouette forest curtains for The Lamplight Limited.
+ * Layered moonlit silhouette forest curtains for night-train.
  *
  * Three flat parallax silhouette layers per side curve along the valley right-of-way (near broadleafs & copses,
  * mid-distance tall pines & mixed woods, and a distant misty treeline). All three layers are stamped once per
