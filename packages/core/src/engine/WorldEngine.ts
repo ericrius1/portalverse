@@ -681,7 +681,12 @@ export class WorldEngine {
     }
 
     const receiving = room.portals.find(handle => handle.portal.id === spawnId);
-    if (crossing && !receiving?.transferAtThreshold) {
+    if (crossing && (!receiving?.transferAtThreshold || receiving.crossingArrival)) {
+      if (receiving?.crossingArrival) {
+        // Use the same moving-car frame that the first occupied frame will render.
+        receiving.crossingArrival.prepare();
+        room.update(0, this.elapsed);
+      }
       const anchor = room.portalAnchor(spawnId);
       const sourceOrigin = new THREE.Vector3().fromArray(crossing.portal.position);
       const landing = new THREE.Vector3().fromArray(anchor.position);
@@ -691,6 +696,9 @@ export class WorldEngine {
       this.avatar.rotateHeading(yawDelta);
       this.avatar.turnMomentum(yawDelta);
       this.camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawDelta));
+      if (receiving?.crossingArrival) {
+        this.avatar.fitPortalArrival(receiving.crossingArrival);
+      }
       this.avatar.syncRigTransform(this.elapsed);
       this.skipNextSpeedSample = true;
     } else {

@@ -69,7 +69,7 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
   let settling: { eye: THREE.Vector3; rotation: THREE.Quaternion; elapsed: number; onArrival: () => void } | undefined;
   let hovered = false;
   let carIndex = 0;
-  let release: (() => void) | undefined;
+  let release: ((easeSeconds?: number) => void) | undefined;
   let releaseInspection: (() => void) | undefined;
   let atBookTable = false;
   let closeReader: (() => void) | undefined;
@@ -243,7 +243,7 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       e.stopImmediatePropagation();
       if (e.repeat) return;
       if (release) {
-        release();
+        release(SEAT_SETTLE_SECONDS);
       } else if (target === 'book') {
         examine(player);
       } else if (target) {

@@ -2,6 +2,17 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Smoother boarding and standing aboard night-train (2026-11-30)
+
+### Fixed
+
+- Entering either end car carries the traveller’s camera position and heading through the moving doorway. Standing from the reading seat eases back to the previous first- or third-person view over 0.9 seconds.
+
+### Design & engineering decisions
+
+- The train anchors its suspension to the receiving car before the engine maps the crossing. Travellers who enter off-center settle into the narrow aisle while retaining movement and look control.
+- Standing uses the same easing and duration as sitting. The camera follows the walking or chase view as it moves, including its normal collision limits.
+
 ## Standing book inspection aboard night-train (2026-11-30)
 
 ### Changed
