@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import type {
   AvatarState,
   PlatformCollider,
+  PortalVisualHandle,
   RoomCollider,
   SpawnPoint,
   SpeechBubbleStyle,
@@ -159,6 +160,14 @@ export class AvatarController {
   private readonly chaseLookTarget = new THREE.Vector3();
   /** Smooth 0 (FPS) -> 1 (3rd person) look-target blend so toggling out of FPS glides cleanly. */
   private cameraViewBlend = 0;
+  private cameraReturn?: {
+    offset: THREE.Vector3;
+    turn: THREE.Quaternion;
+    walkingEye: THREE.Vector3;
+    elapsed: number;
+    duration: number;
+  };
+  private readonly returnTurn = new THREE.Quaternion();
   private readonly flyVel = new THREE.Vector3();
   private readonly takeoffDrift = new THREE.Vector3();
   private readonly stride = new THREE.Vector2();
@@ -299,8 +308,9 @@ export class AvatarController {
 
   holdPosition(
     position: Vec3Tuple, yaw: number, look: (yawDelta: number, pitchDelta: number) => void, onRelease?: () => void,
-  ): () => void {
+  ): (easeSeconds?: number) => void {
     this.heldView?.release();
+    this.cameraReturn = undefined;
     const previous = { position: this.position.clone(), yaw: this.yaw, pitch: this.pitch, facing: this.facingYaw };
     this.lookTurn = undefined;
     this.keys.clear();
@@ -310,7 +320,7 @@ export class AvatarController {
     this.position.fromArray(position);
     this.yaw = this.facingYaw = yaw;
     this.skipMotionSample = true;
-    const release = () => {
+    const release = (easeSeconds = 0) => {
       if (this.heldView?.release !== release) return;
       this.heldView = undefined;
       this.position.copy(previous.position);
@@ -318,7 +328,8 @@ export class AvatarController {
       this.pitch = previous.pitch;
       this.facingYaw = previous.facing;
       this.skipMotionSample = true;
-      this.snapCameraToTarget();
+      if (easeSeconds > 0) this.easeToWalkingView(easeSeconds);
+      else this.snapCameraToTarget();
       onRelease?.();
     };
     this.heldView = { look, release };
@@ -579,6 +590,7 @@ export class AvatarController {
   ): void {
     this.lookTurn = undefined;
     this.chaseLift = 0;
+    this.cameraReturn = undefined;
     this.platforms = platforms;
     this.terrainHeightFn = terrainHeightFn;
     this.lowestY = lowestY;
@@ -599,6 +611,7 @@ export class AvatarController {
 
   applySpawn(spawn: SpawnPoint): void {
     this.heldView?.release();
+    this.cameraReturn = undefined;
     this.lookTurn = undefined;
     this.chaseLift = 0;
     this.position.set(spawn.position[0], spawn.position[1], spawn.position[2]);
@@ -619,6 +632,26 @@ export class AvatarController {
     this.localRig.group.position.copy(this.position);
     this.localRig.group.rotation.y = this.getFacingYaw();
     this.localRig.update(0, elapsed, this.localMotion);
+  }
+
+  fitPortalArrival(arrival: NonNullable<PortalVisualHandle['crossingArrival']>): void {
+    arrival.fitFeet(this.position, AVATAR_RADIUS, AVATAR_HEIGHT);
+    if (this.isFlying) this.setFlying(false);
+    this.easeToWalkingView(0.35);
+  }
+
+  private easeToWalkingView(duration: number): void {
+    const eye = this.camera.position.clone();
+    const rotation = this.camera.quaternion.clone();
+    this.snapCameraToTarget();
+    this.cameraReturn = {
+      offset: eye.clone().sub(this.camera.position),
+      turn: this.camera.quaternion.clone().invert().multiply(rotation),
+      walkingEye: this.camera.position.clone(), elapsed: 0, duration,
+    };
+    this.camera.position.copy(eye);
+    this.camera.quaternion.copy(rotation);
+    this.camera.updateMatrixWorld();
   }
 
   snapCameraToTarget(): void {
@@ -1193,6 +1226,9 @@ export class AvatarController {
     this.localRig.update(clampedDt, elapsed, this.localMotion);
     this.localBubble.update(clampedDt, elapsed);
 
+    // The chase solver needs its own previous position while the rendered view eases back.
+    const returning = this.cameraReturn;
+    if (returning) this.camera.position.copy(returning.walkingEye);
     // Update camera (3rd person chase OR 1st person eye)
     const eyeY = this.position.y + 1.65;
     if (this.firstPerson) {
@@ -1248,6 +1284,15 @@ export class AvatarController {
       } else {
         this.camera.lookAt(this.chaseLookTarget);
       }
+    }
+
+    if (returning) {
+      returning.walkingEye.copy(this.camera.position);
+      returning.elapsed += dt;
+      const t = THREE.MathUtils.smootherstep(returning.elapsed, 0, returning.duration);
+      this.camera.position.addScaledVector(returning.offset, 1 - t);
+      this.camera.quaternion.multiply(this.returnTurn.identity().slerp(returning.turn, 1 - t));
+      if (t === 1) this.cameraReturn = undefined;
     }
 
     // Smoothly interpolate & animate remote players

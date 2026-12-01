@@ -63,7 +63,7 @@ describe('the train', () => {
 
   it.each([-1, 1] as const)('carries the portal, trigger and crossing plane with end car %i', end => {
     const car = new Group();
-    const door = createTrainDoor({ id: end > 0 ? 'entrance' : 'exit', label: 'Neighbor', targetWorldId: 'next', position: [0, 0, 0] }, car, end);
+    const door = createTrainDoor({ id: end > 0 ? 'entrance' : 'exit', label: 'Neighbor', targetWorldId: 'next', position: [0, 0, 0] }, car, end, () => {});
     const { handle } = door;
     try {
       for (const yaw of [-0.12, 0.09]) {
@@ -80,6 +80,33 @@ describe('the train', () => {
           { walkingThrough: false, firstPerson: false })).toBe('promote');
       }
     } finally { handle.dispose?.(); }
+  });
+
+  it.each([-1, 1] as const)('fits boarding feet at end %i without moving an aligned traveller', end => {
+    const car = new Group();
+    const poseCar = (playerZ: number) => {
+      const pose = evaluateTrainMotion(640, 40, playerZ).cars[end + 1];
+      car.position.set(pose.x, pose.y, pose.z);
+      car.rotation.set(pose.pitch, pose.yaw, pose.roll);
+    };
+    poseCar(0);
+    const door = createTrainDoor({ id: 'boarding', label: 'Train', targetWorldId: 'next', position: [0, 0, 0] }, car, end,
+      () => poseCar(end * CAR_PITCH));
+    try {
+      const arrival = door.handle.crossingArrival!;
+      arrival.prepare();
+      door.sync();
+      expect(Math.abs(door.handle.portal.position[0])).toBeLessThan(0.1);
+      const inside = new Vector3(0.18, 0.06, end * (ENTRANCE_Z - 0.25));
+      const expected = inside.clone();
+      arrival.fitFeet(inside, R, H);
+      expect(inside.toArray()).toEqual(expected.toArray());
+      const outside = new Vector3(-1.5, 3, end * (ENTRANCE_Z + 0.2));
+      arrival.fitFeet(outside, R, H);
+      expect(outside.x).toBeCloseTo(-DOOR.halfW + R);
+      expect(outside.y).toBeCloseTo(DOOR.h - H);
+      expect(end * outside.z).toBeLessThan(ENTRANCE_Z);
+    } finally { door.handle.dispose?.(); }
   });
 
   it('keeps players out of the benches, the tables and the walls', () => {

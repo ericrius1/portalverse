@@ -76,6 +76,42 @@ describe('room-directed camera turns', () => {
     expect(released).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])('eases out of a reading seat into the restored walking view (first person %s)', firstPerson => {
+    const { avatar, camera, run } = setup();
+    avatar.setFirstPerson(firstPerson);
+    avatar.applySpawn({ position: [0.2, 0, 8], yaw: -0.6, pitch: -0.25 });
+    const standing = camera.position.clone(), facing = camera.quaternion.clone();
+    const stand = avatar.holdPosition([1.65, 0, 8.7], 0, () => {});
+    camera.position.set(1.7, 1.28, 8.7);
+    camera.rotation.set(0.1, 0.9, 0, 'YXZ');
+    const seated = camera.position.clone(), reading = camera.quaternion.clone();
+    stand(0.9);
+    expect(camera.position.distanceTo(seated)).toBe(0);
+    expect(camera.quaternion.angleTo(reading)).toBeLessThan(1e-6);
+    run(27);
+    expect(camera.position.distanceTo(seated.clone().lerp(standing, 0.5))).toBeLessThan(0.001);
+    expect(camera.quaternion.angleTo(reading.clone().slerp(facing, 0.5))).toBeLessThan(0.001);
+    run(28);
+    expect(camera.position.distanceTo(standing)).toBeLessThan(0.001);
+    expect(camera.quaternion.angleTo(facing)).toBeLessThan(0.001);
+  });
+
+  it('carries movement and look immediately while easing a wide portal into a narrow doorway', () => {
+    const { avatar, camera, run } = setup();
+    avatar.applySpawn({ position: [1.2, 0, 0.1], yaw: 0, pitch: -0.3 });
+    const view = camera.position.clone(), rotation = camera.quaternion.clone();
+    avatar.fitPortalArrival({ prepare() {}, fitFeet(feet) { feet.x = 0.27; } });
+    expect(camera.position.distanceTo(view)).toBe(0);
+    expect(camera.quaternion.angleTo(rotation)).toBeLessThan(1e-6);
+    key('keydown', 'KeyW');
+    run(4);
+    expect(camera.position.z - view.z).toBeCloseTo(avatar.position.z - 0.1);
+    expect(camera.position.x).toBeGreaterThan(avatar.position.x);
+    run(18);
+    expect(camera.position.x).toBeCloseTo(0.27);
+    expect(avatar.pitch).toBeCloseTo(-0.3);
+  });
+
   it('uses the short arc across north and releases small turns sooner', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);

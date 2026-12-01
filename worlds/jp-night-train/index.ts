@@ -568,6 +568,7 @@ export default defineRoom('jp-night-train', {
 
     // ---- the run: cars wind through valley bends, moon pivots across the windows, layered silhouettes parallax & chop the beams
     let travel = 0;
+    let previewAnchorZ = 0;
     let frame = 0;
     const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
     const tmpInvQuat = new THREE.Quaternion();
@@ -581,7 +582,7 @@ export default defineRoom('jp-night-train', {
 
       const player = ctx.player;
       const px = player ? player.position.x : 0;
-      const pz = player ? player.position.z : 0;
+      const pz = player?.position.z ?? previewAnchorZ;
 
       // Evaluate coupled 3-car valley curve & Podcat-style per-car suspension motion anchored to the player's car.
       const motion = evaluateTrainMotion(travel, elapsed, pz);
@@ -672,7 +673,9 @@ export default defineRoom('jp-night-train', {
 
     for (const end of [-1, 1] as const) {
       ctx.customizeRouteGate?.(end > 0 ? 'entrance' : 'exit', gate => {
-        const door = createTrainDoor(gate, carGroups[end + 1], end);
+        const door = createTrainDoor(gate, carGroups[end + 1], end, () => {
+          previewAnchorZ = end * CAR_PITCH;
+        });
         ctx.onUpdate(door.sync);
         return door.handle;
       });
