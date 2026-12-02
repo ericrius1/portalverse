@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APEX_SPIRE_Y,
   BOUNDARY_RESPAWN_POS,
   BOUNDARY_TELEPORT_X,
   CROSS_ROAD_HALF_WIDTH,
@@ -8,17 +9,25 @@ import {
   EXIT_Z,
   FLOOR_2_Y,
   FLOOR_3_Y,
+  MEGACITY_WALK_BOUNDS,
   PEDESTRIAN_HALF_WIDTH,
+  PENTHOUSE_Y,
   SIT_SPOTS,
+  SKY_EXPRESS_Y,
+  SKY_STATION_Y,
+  SPIRAL_STAIRS,
   SPIRE_FLOORS,
   SUB_1_Y,
   SUB_2_Y,
+  WOVEN_THREAD_PATH,
   addRoomWallColliders,
   computePlayerBoundaryFactor,
   createStationCollider,
   stationHeight,
   type SolidBox,
 } from './terrain';
+import { createSubwayNetwork, stepSubwayLine } from './megaCityAndTransit';
+import { STORYLINES, Sector9StoryEngine } from './storyEngine';
 import {
   DISSOLVE_END_DIST,
   DISSOLVE_MID_DIST,
@@ -108,13 +117,16 @@ describe('Neo-Tokyo day/night cycle, dynamic rain, and shop schedules', () => {
     expect(wRainy).toBeLessThan(85);
   });
 
-  it('gives each of the 4 shops distinct schedule activities across periods and registers all 14 secrets', () => {
-    expect(EASTER_EGGS).toHaveLength(14);
+  it('gives each of the 4 shops distinct schedule activities across periods and registers all 24 secrets', () => {
+    expect(EASTER_EGGS).toHaveLength(24);
     expect(EASTER_EGGS.some(e => e.id === 'b612-glass-rose')).toBe(true);
     expect(EASTER_EGGS.some(e => e.id === 'box-with-sheep')).toBe(true);
     expect(EASTER_EGGS.some(e => e.id === 'golden-scarf-note')).toBe(true);
     expect(EASTER_EGGS.some(e => e.id === 'underhive-cistern-pearl')).toBe(true);
     expect(EASTER_EGGS.some(e => e.id === 'sump-smuggler-reel')).toBe(true);
+    expect(EASTER_EGGS.some(e => e.id === 'subway-u01-token')).toBe(true);
+    expect(EASTER_EGGS.some(e => e.id === 'dwarf-engraved-slab')).toBe(true);
+    expect(EASTER_EGGS.some(e => e.id === 'apex-crown-archive')).toBe(true);
     expect(getShopSchedule('noodles', 'MIDNIGHT').status).toBe('RUSH');
     expect(getShopSchedule('optics', 'HAZY_DAY').status).toBe('OPEN');
     expect(getShopSchedule('analog', 'PREDAWN').status).toBe('RUSH');
@@ -673,5 +685,105 @@ describe('multi-story stairs, solid interior walls, Sims AI engine, and Block 32
     coatMat.dispose();
     accentMat.dispose();
     skinMat.dispose();
+  });
+
+  it('supports sprinting up and down all 3 monumental spiral staircases and widened ramps without ever falling through', () => {
+    expect(SPIRAL_STAIRS).toHaveLength(3);
+    for (const sp of SPIRAL_STAIRS) {
+      const midR = (sp.innerR + sp.outerR) * 0.5;
+      const steps = Math.round(Math.abs(sp.turns) * 32);
+      // Climb UP the spiral continuously
+      let yUp = sp.startY;
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const angle = sp.startAngle + sp.turns * Math.PI * 2 * frac;
+        const x = sp.cx + Math.cos(angle) * midR;
+        const z = sp.cz + Math.sin(angle) * midR;
+        yUp = stationHeight(x, z, yUp);
+        const expected = sp.startY + (sp.endY - sp.startY) * frac;
+        expect(Math.abs(yUp - expected)).toBeLessThan(0.5);
+      }
+      expect(yUp).toBeCloseTo(sp.endY, 1);
+
+      // Walk DOWN the spiral continuously
+      let yDown = sp.endY;
+      for (let i = steps; i >= 0; i--) {
+        const frac = i / steps;
+        const angle = sp.startAngle + sp.turns * Math.PI * 2 * frac;
+        const x = sp.cx + Math.cos(angle) * midR;
+        const z = sp.cz + Math.sin(angle) * midR;
+        yDown = stationHeight(x, z, yDown);
+        const expected = sp.startY + (sp.endY - sp.startY) * frac;
+        expect(Math.abs(yDown - expected)).toBeLessThan(0.6);
+      }
+      expect(yDown).toBeCloseTo(sp.startY, 1);
+    }
+
+    // High-altitude walkable Sky-Decks (22m, 58m, 115m, 185m) & 3x wider / 5x higher walk bounds
+    expect(MEGACITY_WALK_BOUNDS.maxX).toBeGreaterThanOrEqual(160);
+    expect(MEGACITY_WALK_BOUNDS.maxY).toBeGreaterThanOrEqual(220);
+    expect(stationHeight(11.4, 10.6, SKY_STATION_Y)).toBeCloseTo(SKY_STATION_Y, 2);
+    expect(stationHeight(22.8, 18.0, SKY_EXPRESS_Y)).toBeCloseTo(SKY_EXPRESS_Y, 2);
+    expect(stationHeight(-21.0, -11.5, PENTHOUSE_Y)).toBeCloseTo(PENTHOUSE_Y, 2);
+    expect(stationHeight(-21.0, -13.0, APEX_SPIRE_Y)).toBeCloseTo(APEX_SPIRE_Y, 2);
+    // High-altitude flight clears street-level Block 32 warp out to ±150m
+    expect(computePlayerBoundaryFactor(100, 100, 60).shouldTeleport).toBe(false);
+    expect(computePlayerBoundaryFactor(160, 0, 60).shouldTeleport).toBe(true);
+  });
+
+  it('runs the 4-level underground + elevated subway/maglev network cleanly with station stops and sky orbits', () => {
+    const lines = createSubwayNetwork();
+    expect(lines).toHaveLength(4);
+    const u01 = lines.find(l => l.id === 'U-01')!;
+    const s03 = lines.find(l => l.id === 'S-03')!;
+
+    let u01Stopped = false;
+    const startAngle = s03.pos;
+    for (let i = 0; i < 600; i++) {
+      stepSubwayLine(u01, 0.05);
+      stepSubwayLine(s03, 0.05);
+      if (u01.arrivedEvent) u01Stopped = true;
+    }
+    expect(u01Stopped).toBe(true);
+    expect(s03.pos).not.toBeCloseTo(startAngle, 2);
+  });
+
+  it('drives GTA-style multi-act storylines, Dwarf Fortress emergent artifacts/chronicle pages, wanted heat, and Woven Thread book wander', () => {
+    expect(STORYLINES).toHaveLength(3);
+    const engine = new Sector9StoryEngine();
+
+    // Complete THE BLOCK 32 HEIST across all 4 acts
+    expect(engine.recordTrigger('esper-scan')?.headline).toContain('ACT I');
+    expect(engine.recordTrigger('sump-valve')?.headline).toContain('ACT II');
+    expect(engine.getHeatStars()).toBeGreaterThanOrEqual(2);
+    expect(engine.recordTrigger('cloud-nine-chill')?.headline).toContain('ACT III');
+    const finale = engine.recordTrigger('apex-vault-visit');
+    expect(finale?.isFinale).toBe(true);
+
+    // Cycle to MIDNIGHT STREET SYNDICATE & verify objective snapshot
+    const next = engine.cycleStoryline();
+    expect(next.id).toBe('midnight-syndicate');
+    const snap = engine.getActiveSnapshot(0, 0, 0);
+    expect(snap.distanceMeters).toBeGreaterThan(0);
+
+    // Step simulation long enough to trigger Dwarf Fortress emergent Fey Mood artifact + heat decay
+    const initialHeat = engine.getHeatValue();
+    let gotEmergent = false;
+    for (let i = 0; i < 50; i++) {
+      const res = engine.update(0.8);
+      if (res.emergentToast) gotEmergent = true;
+    }
+    expect(gotEmergent).toBe(true);
+    expect(engine.getHeatValue()).toBeLessThan(initialHeat);
+    expect(engine.pages.length).toBeGreaterThanOrEqual(6);
+
+    // Woven Thread Book-Wander samples smoothly across all narrative chapters
+    expect(WOVEN_THREAD_PATH.length).toBeGreaterThanOrEqual(12);
+    const p0 = Sector9StoryEngine.sampleWovenThread(0.0);
+    const pMid = Sector9StoryEngine.sampleWovenThread(0.5);
+    const pHigh = Sector9StoryEngine.sampleWovenThread(0.95);
+    expect(p0.chapterTitle).toContain('Chapter I');
+    expect(pMid.pos[1]).not.toBeCloseTo(p0.pos[1], 1);
+    expect(pHigh.pos[1]).toBeGreaterThan(100);
   });
 });

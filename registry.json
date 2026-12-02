@@ -564,6 +564,22 @@
           "yaw": 0
         }
       }
+    },
+    {
+      "id": "eric-hopper-nighthawks",
+      "name": "Nighthawks Quarter — 1942",
+      "owner": "ericrius1",
+      "author": "Eric (ericrius1)",
+      "description": "An Edward Hopper 1940s New York & coastal light megacity: Phillies midnight corner diner, red-brick shopfronts, Art Deco movie palace, multi-level IND subway & elevated El-trains, six vintage 1940s vehicle classes, three monumental spiral staircases, Rooms by the Sea & a 165m sky-lighthouse, woven with Dwarf Fortress emergent stories and book-page idle wander mode.",
+      "accentColor": "#e9a949",
+      "kind": "local",
+      "allowFlight": true,
+      "spawns": {
+        "default": {
+          "position": [0, 0, 35.75],
+          "yaw": 0
+        }
+      }
     }
   ]
 }

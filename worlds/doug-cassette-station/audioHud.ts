@@ -1,6 +1,7 @@
 import type { CycleSnapshot, TrolleyState } from './worldState';
 import { trolleyStatusLabel } from './worldState';
 import type { TalkableNpc } from './characters';
+import type { ActiveObjectiveSnapshot, MissionBannerEvent } from './storyEngine';
 
 /**
  * Active-only procedural Cyberpunk Rain & Neo-Tokyo Soundscape:
@@ -23,6 +24,10 @@ export interface NeoTokyoAudio {
   playSignalPulse: () => void;
   playStarBells: () => void;
   playFoxChime: () => void;
+  playMissionPassed: () => void;
+  playSubwayRumble: () => void;
+  playWantedAlert: () => void;
+  playPageTurn: () => void;
   dispose: () => void;
 }
 
@@ -180,6 +185,31 @@ export function createNeoTokyoAudio(): NeoTokyoAudio {
       playTone(739.99, 0.85, 0.042, 'sine', 0.11);
       playTone(987.77, 1.1, 0.045, 'sine', 0.22);
     },
+    playMissionPassed() {
+      // Iconic warm synth-brass GTA-inspired B-major triumph chord
+      playTone(246.94, 1.4, 0.055, 'triangle', 0.0);
+      playTone(369.99, 1.35, 0.05, 'triangle', 0.09);
+      playTone(493.88, 1.5, 0.055, 'sine', 0.18);
+      playTone(622.25, 1.65, 0.05, 'triangle', 0.28);
+      playTone(739.99, 1.8, 0.045, 'sine', 0.36);
+    },
+    playSubwayRumble() {
+      // Deep resonant underground maglev rumble + dual Tokyo Metro arrival chime
+      playTone(61.74, 1.35, 0.065, 'sine', 0.0);
+      playTone(92.5, 1.1, 0.04, 'triangle', 0.08);
+      playTone(739.99, 0.45, 0.032, 'sine', 0.22);
+      playTone(987.77, 0.65, 0.034, 'sine', 0.40);
+    },
+    playWantedAlert() {
+      // Cyber-scanner Precinct 09 radar chirp
+      playTone(880, 0.14, 0.04, 'sawtooth', 0.0);
+      playTone(659.25, 0.18, 0.038, 'sawtooth', 0.14);
+    },
+    playPageTurn() {
+      // Soft book-page turn chime in high B-major
+      playTone(1244.51, 0.28, 0.022, 'sine', 0.0);
+      playTone(1479.98, 0.36, 0.02, 'triangle', 0.06);
+    },
     dispose() {
       disposed = true;
       if (typeof window !== 'undefined') {
@@ -213,6 +243,18 @@ export interface NeoTokyoHudOptions {
   onToggleWeather?: () => string;
   onShiftTime?: () => string;
   onToggleEco?: () => boolean;
+  onCycleMission?: () => void;
+  onToggleBookWander?: () => void;
+}
+
+export interface BookWanderOverlay {
+  pageIndex: number;
+  pageTotal: number;
+  chapterTitle: string;
+  district: string;
+  chronicleNote: string;
+  emergentTitle?: string;
+  emergentBody?: string;
 }
 
 export interface NeoTokyoHud {
@@ -223,6 +265,9 @@ export interface NeoTokyoHud {
     eggsTotal: number,
     fps?: number,
   ) => void;
+  updateMission: (snap: ActiveObjectiveSnapshot, bookWanderActive: boolean) => void;
+  showMissionBanner: (banner: MissionBannerEvent) => void;
+  setBookWanderPage: (page: BookWanderOverlay | null) => void;
   setDialogue: (npc: TalkableNpc | null, routine: string, lineText: string, lineIdx: number, lineTotal: number) => void;
   setOverheardChatter: (text: string | null) => void;
   setDematerializeOverlay: (intensity01: number, flash01: number) => void;
@@ -235,6 +280,9 @@ export function createNeoTokyoHud(options: NeoTokyoHudOptions = {}): NeoTokyoHud
   if (typeof document === 'undefined') {
     return {
       updateStatus() {},
+      updateMission() {},
+      showMissionBanner() {},
+      setBookWanderPage() {},
       setDialogue() {},
       setOverheardChatter() {},
       setDematerializeOverlay() {},
@@ -528,12 +576,203 @@ export function createNeoTokyoHud(options: NeoTokyoHudOptions = {}): NeoTokyoHud
   document.body.appendChild(dematOverlay);
 
   let toastTimer: number | null = null;
+  let bannerTimer: number | null = null;
   let lastStatusStr = '';
+  let lastMissionKey = '';
+  let lastBookPageKey = '';
   let lastNpcId: string | null = null;
   let lastLineIdx = -1;
   let lastInteractLabel: string | null = null;
   let lastChatterText: string | null = null;
   let lastDematOp = -1;
+
+  // 7. GTA 6–Style Mission Tracker, Wanted Heat Stars & Dwarf Fortress Chronicle Card (top-right!)
+  const missionCard = document.createElement('div');
+  Object.assign(missionCard.style, {
+    position: 'fixed',
+    right: useTouchUI ? 'max(10px, env(safe-area-inset-right))' : '16px',
+    top: useTouchUI ? 'max(128px, calc(120px + env(safe-area-inset-top)))' : '116px',
+    width: useTouchUI ? '210px' : '286px',
+    padding: useTouchUI ? '8px 10px' : '10px 13px',
+    borderRadius: '12px',
+    background: 'rgba(8, 12, 24, 0.78)',
+    backdropFilter: 'blur(12px)',
+    webkitBackdropFilter: 'blur(12px)',
+    border: '1px solid rgba(250, 204, 21, 0.36)',
+    color: '#e2e8f0',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: useTouchUI ? '10px' : '11px',
+    lineHeight: '1.38',
+    zIndex: '40',
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.42)',
+    pointerEvents: 'auto',
+  });
+  const mHeader = document.createElement('div');
+  Object.assign(mHeader.style, {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '6px',
+    marginBottom: '4px',
+  });
+  const mTitle = document.createElement('span');
+  Object.assign(mTitle.style, { fontWeight: '700', color: '#facc15', letterSpacing: '0.04em' });
+  const mStars = document.createElement('span');
+  Object.assign(mStars.style, { fontWeight: '700', letterSpacing: '0.08em', color: '#fb7185' });
+  mHeader.append(mTitle, mStars);
+
+  const mObj = document.createElement('div');
+  Object.assign(mObj.style, { color: '#f8fafc', marginBottom: '4px' });
+
+  const mMeta = document.createElement('div');
+  Object.assign(mMeta.style, { color: '#67e8f9', fontSize: useTouchUI ? '9.5px' : '10.5px', marginBottom: '5px' });
+
+  const mChronicle = document.createElement('div');
+  Object.assign(mChronicle.style, {
+    borderTop: '1px solid rgba(148, 163, 184, 0.22)',
+    paddingTop: '5px',
+    marginTop: '4px',
+    color: '#cbd5e1',
+    fontSize: useTouchUI ? '9px' : '10px',
+    fontStyle: 'italic',
+  });
+
+  const mActions = document.createElement('div');
+  Object.assign(mActions.style, {
+    display: 'flex',
+    gap: '6px',
+    marginTop: '7px',
+  });
+  const makeMiniBtn = (label: string, border: string) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    Object.assign(b.style, {
+      flex: '1',
+      padding: '4px 6px',
+      borderRadius: '8px',
+      background: 'rgba(15, 23, 42, 0.85)',
+      border: `1px solid ${border}`,
+      color: '#f8fafc',
+      fontFamily: 'inherit',
+      fontSize: useTouchUI ? '9.5px' : '10px',
+      fontWeight: '700',
+      cursor: 'pointer',
+    });
+    return b;
+  };
+  const btnCycleStory = makeMiniBtn('📜 Story [M]', 'rgba(34, 211, 238, 0.5)');
+  btnCycleStory.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    options.onCycleMission?.();
+  });
+  const btnBookWander = makeMiniBtn('📖 Wander [B]', 'rgba(250, 204, 21, 0.55)');
+  btnBookWander.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    options.onToggleBookWander?.();
+  });
+  mActions.append(btnCycleStory, btnBookWander);
+  missionCard.append(mHeader, mObj, mMeta, mChronicle, mActions);
+  document.body.appendChild(missionCard);
+
+  // 8. Cinematic GTA-Style "MISSION PASSED / CHAPTER COMPLETE" Banner
+  const missionBanner = document.createElement('div');
+  Object.assign(missionBanner.style, {
+    position: 'fixed',
+    left: '50%',
+    top: useTouchUI ? '18%' : '20%',
+    transform: 'translateX(-50%) scale(0.95)',
+    padding: '14px 26px',
+    borderRadius: '14px',
+    background: 'linear-gradient(135deg, rgba(6, 10, 24, 0.92), rgba(20, 14, 34, 0.88))',
+    backdropFilter: 'blur(12px)',
+    webkitBackdropFilter: 'blur(12px)',
+    border: '1.5px solid rgba(250, 204, 21, 0.8)',
+    textAlign: 'center',
+    pointerEvents: 'none',
+    opacity: '0',
+    transition: 'opacity 320ms ease, transform 320ms ease',
+    zIndex: '46',
+    boxShadow: '0 12px 42px rgba(0, 0, 0, 0.65)',
+  });
+  const mbHead = document.createElement('div');
+  Object.assign(mbHead.style, {
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: useTouchUI ? '15px' : '21px',
+    fontWeight: '800',
+    letterSpacing: '0.12em',
+    color: '#fde047',
+    textShadow: '0 0 18px rgba(250, 204, 21, 0.55)',
+  });
+  const mbSub = document.createElement('div');
+  Object.assign(mbSub.style, {
+    marginTop: '5px',
+    fontFamily: 'ui-sans-serif, system-ui, sans-serif',
+    fontSize: useTouchUI ? '11.5px' : '13px',
+    color: '#e2e8f0',
+  });
+  missionBanner.append(mbHead, mbSub);
+  document.body.appendChild(missionBanner);
+
+  // 9. Illustrated Book-Page Overlay for Idle / Chronicle Wander Mode ("turning pages like a book")
+  const bookPageEl = document.createElement('div');
+  Object.assign(bookPageEl.style, {
+    position: 'fixed',
+    left: '50%',
+    bottom: useTouchUI ? '84px' : '28px',
+    transform: 'translateX(-50%) translateY(14px)',
+    width: useTouchUI ? 'calc(100vw - 28px)' : '560px',
+    padding: '15px 20px',
+    borderRadius: '14px',
+    background: 'linear-gradient(160deg, rgba(16, 13, 22, 0.90), rgba(10, 14, 28, 0.88))',
+    backdropFilter: 'blur(14px)',
+    webkitBackdropFilter: 'blur(14px)',
+    border: '1px solid rgba(251, 191, 36, 0.55)',
+    boxShadow: '0 12px 36px rgba(0, 0, 0, 0.58)',
+    color: '#fef3c7',
+    pointerEvents: 'none',
+    opacity: '0',
+    transition: 'opacity 360ms ease, transform 360ms ease',
+    zIndex: '44',
+  });
+  const bpKicker = document.createElement('div');
+  Object.assign(bpKicker.style, {
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: '10.5px',
+    letterSpacing: '0.1em',
+    color: '#fbbf24',
+    marginBottom: '4px',
+  });
+  const bpTitle = document.createElement('div');
+  Object.assign(bpTitle.style, {
+    fontFamily: 'Georgia, "Times New Roman", serif',
+    fontSize: useTouchUI ? '16px' : '19px',
+    fontWeight: '700',
+    color: '#ffffff',
+    marginBottom: '6px',
+  });
+  const bpBody = document.createElement('div');
+  Object.assign(bpBody.style, {
+    fontFamily: 'Georgia, "Times New Roman", serif',
+    fontSize: useTouchUI ? '12.5px' : '14px',
+    lineHeight: '1.5',
+    color: '#e2e8f0',
+  });
+  const bpFoot = document.createElement('div');
+  Object.assign(bpFoot.style, {
+    marginTop: '8px',
+    paddingTop: '6px',
+    borderTop: '1px solid rgba(251, 191, 36, 0.25)',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: '10px',
+    color: '#94a3b8',
+    display: 'flex',
+    justifyContent: 'space-between',
+  });
+  bookPageEl.append(bpKicker, bpTitle, bpBody, bpFoot);
+  document.body.appendChild(bookPageEl);
 
   return {
     updateStatus(cycle, trolley, eggsFound, eggsTotal, fps) {
@@ -546,6 +785,59 @@ export function createNeoTokyoHud(options: NeoTokyoHudOptions = {}): NeoTokyoHud
         lastStatusStr = nextStr;
         chip.textContent = nextStr;
       }
+    },
+    updateMission(snap, bookWanderActive) {
+      const stars = snap.heatStars > 0 ? '★'.repeat(snap.heatStars) + '☆'.repeat(3 - snap.heatStars) : '☆☆☆';
+      const key = `${snap.storylineId}|${snap.actIndex}|${snap.completed}|${snap.distanceMeters}|${snap.bearingLabel}|${stars}|${snap.latestPage.pageNumber}|${bookWanderActive}`;
+      if (key === lastMissionKey) return;
+      lastMissionKey = key;
+      mTitle.textContent = snap.storylineName;
+      mTitle.style.color = snap.accentColor;
+      missionCard.style.borderColor = snap.heatStars >= 2 ? 'rgba(244, 63, 94, 0.72)' : 'rgba(250, 204, 21, 0.36)';
+      mStars.textContent = stars;
+      mStars.style.color = snap.heatStars > 0 ? '#fb7185' : 'rgba(148, 163, 184, 0.45)';
+      mObj.textContent = `${snap.actTitle}: ${snap.objective}`;
+      mMeta.textContent = snap.completed
+        ? `✓ COMPLETE • ${snap.totalPages} Chronicle Pages`
+        : `⌖ ${snap.target.floorLabel} • ${snap.distanceMeters}m ${snap.bearingLabel}`;
+      mChronicle.textContent = `📖 Pg.${snap.latestPage.pageNumber} · ${snap.latestPage.title}`;
+      btnBookWander.textContent = bookWanderActive ? '⏹ Stop Wander [B]' : '📖 Wander [B]';
+      btnBookWander.style.borderColor = bookWanderActive ? 'rgba(244, 63, 94, 0.85)' : 'rgba(250, 204, 21, 0.55)';
+    },
+    showMissionBanner(banner) {
+      mbHead.textContent = banner.headline;
+      mbHead.style.color = banner.accentColor;
+      mbSub.textContent = banner.subline;
+      missionBanner.style.borderColor = banner.accentColor;
+      missionBanner.style.opacity = '1';
+      missionBanner.style.transform = 'translateX(-50%) scale(1)';
+      if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+      bannerTimer = window.setTimeout(() => {
+        missionBanner.style.opacity = '0';
+        missionBanner.style.transform = 'translateX(-50%) scale(0.95)';
+        bannerTimer = null;
+      }, 4800);
+    },
+    setBookWanderPage(page) {
+      if (!page) {
+        if (lastBookPageKey !== '') {
+          lastBookPageKey = '';
+          bookPageEl.style.opacity = '0';
+          bookPageEl.style.transform = 'translateX(-50%) translateY(14px)';
+        }
+        return;
+      }
+      const key = `${page.pageIndex}|${page.chapterTitle}|${page.emergentTitle ?? ''}`;
+      if (key === lastBookPageKey) return;
+      lastBookPageKey = key;
+      bpKicker.textContent = `📖 CHRONICLE WANDER · PAGE ${page.pageIndex + 1} / ${page.pageTotal} · ${page.district.toUpperCase()}`;
+      bpTitle.textContent = page.chapterTitle;
+      bpBody.textContent = page.emergentBody
+        ? `${page.chronicleNote} — [${page.emergentTitle}: ${page.emergentBody}]`
+        : page.chronicleNote;
+      bpFoot.innerHTML = '<span>WOVEN THREAD · TURNING PAGES</span><span>Move or press [B] to resume</span>';
+      bookPageEl.style.opacity = '1';
+      bookPageEl.style.transform = 'translateX(-50%) translateY(0)';
     },
     setDialogue(npc, routine, lineText, lineIdx, lineTotal) {
       if (!npc) {
@@ -624,12 +916,16 @@ export function createNeoTokyoHud(options: NeoTokyoHudOptions = {}): NeoTokyoHud
     },
     dispose() {
       if (toastTimer !== null) window.clearTimeout(toastTimer);
+      if (bannerTimer !== null) window.clearTimeout(bannerTimer);
       if (useTouchUI) dialog.removeEventListener('click', onDialogTap);
       chip.remove();
       dialog.remove();
       toast.remove();
       chatter.remove();
       dematOverlay.remove();
+      missionCard.remove();
+      missionBanner.remove();
+      bookPageEl.remove();
       iphoneDock?.remove();
     },
   };

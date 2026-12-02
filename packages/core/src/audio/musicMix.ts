@@ -80,6 +80,7 @@ export const ROOM_VIBES: Record<string, Vibe> = {
   // (the wind is the dunes' music: only a warm bed under it, quiet, for when the music's on)
   'eric-singing-dunes': { 'golden-bed': 0.4, 'shimmer-bells': 0.2 },
   'jp-night-train': {},
+  'eric-hopper-nighthawks': { 'lofi-bed': 0.85, 'golden-bed': 0.65, 'shimmer-bells': 0.35 },
   '__cosmic-meta__': { 'shimmer-bells': 0.9, 'holo-bed': 0.55, 'golden-bed': 0.25 },
 };
 export const DEFAULT_VIBE: Vibe = { 'holo-bed': 0.6, 'shimmer-bells': 0.4, 'golden-bed': 0.3 };

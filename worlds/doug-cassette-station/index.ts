@@ -6,6 +6,7 @@ import {
   createGpuRainMaterial,
   createInstancedHoloKoiMaterial,
   createStaticSkyMaterial,
+  createWaypointBeaconMaterial,
   createWetStreetMaterial,
 } from './shaders';
 import {
@@ -26,6 +27,8 @@ import { createSignAtlas } from './signAtlas';
 import { createNeoTokyoAudio, createNeoTokyoHud, type NeoTokyoAudio, type NeoTokyoHud } from './audioHud';
 import {
   ANALOG_SHOP_POS,
+  APEX_SPIRE_Y,
+  APEX_VAULT_POS,
   BOUNDARY_RESPAWN_POS,
   BUS_STOP_POS,
   CONBINI_POS,
@@ -33,20 +36,27 @@ import {
   EASTER_EGGS,
   FLOOR_2_Y,
   FLOOR_3_Y,
+  MEGACITY_WALK_BOUNDS,
   NOODLE_BAR_POS,
+  PENTHOUSE_POS,
+  PENTHOUSE_Y,
   ROSE_SHRINE_SKYBRIDGE_POS,
   ROSE_SHRINE_SUMMIT_POS,
   SIT_SPOTS,
+  SKY_EXPRESS_POS,
+  SKY_STATION_POS,
   SPIRE_CENTER,
   SPIRE_FLOORS,
   STAR_POSTBOX_POS,
   SUB_1_Y,
   SUB_2_Y,
   SUB_CISTERN_POS,
+  SUB_STATION_POS,
   SUB_TURBINE_VALVE_POS,
   SYNTH_BUSKER_POS,
   TAKOYAKI_CART_POS,
   TROLLEY_TRACK_Z,
+  WOVEN_THREAD_PATH,
   computePlayerBoundaryFactor,
   createStationCollider,
   stationHeight,
@@ -69,6 +79,8 @@ import { buildLittlePrinceAndTraffic } from './littlePrinceAndTraffic';
 import { buildCityDetailsAndVignettes } from './cityDetails';
 import { buildExpandedCityDistricts } from './cityDistricts';
 import { buildUnderhiveAndCanopy } from './underhiveAndCanopy';
+import { buildMegaCityAndTransit } from './megaCityAndTransit';
+import { Sector9StoryEngine, type StoryTriggerEvent } from './storyEngine';
 import type { NarrativeProgress } from './simsEngine';
 
 /**
@@ -89,8 +101,9 @@ export default defineRoom('doug-cassette-station', {
     root.name = 'neo-tokyo-corner-root';
     ctx.scene.add(root);
 
-    // Unlock Y < 0 so players can descend smoothly into Underhive Sub-Level 1 (-4.2 m) & Deep Sump (-8.4 m)!
+    // Unlock Y < 0 (Sub-1 & Sub-2 Underhive) AND expand walk/flight envelope 3× wider & 5× higher!
     ctx.allowFalling({ respawnBelow: -24 });
+    ctx.setWalkBounds({ ...MEGACITY_WALK_BOUNDS });
 
     const fogColorNight = new THREE.Color('#05070c');
     const fogColorDay = new THREE.Color('#191413');
@@ -148,11 +161,11 @@ export default defineRoom('doug-cassette-station', {
     root.add(hemi, keyLight, neonBounce);
 
     // Fog-exempt Dead-Channel Static Sky Dome behind wispy rain clouds & 500M golden stars
-    // (renderOrder = 2 so opaque megastructures & canopy reject occluded sky pixels via Early-Z!)
+    // Expanded to R = 440 m so the entire 3× wider & 5× higher (225 m) megacity sits cleanly inside!
     const sky = createStaticSkyMaterial();
     res.mat(sky.material);
     const [skyW, skyH] = perf.skySegments;
-    const skyDome = new THREE.Mesh(res.geo(new THREE.SphereGeometry(142, skyW, skyH)), sky.material);
+    const skyDome = new THREE.Mesh(res.geo(new THREE.SphereGeometry(440, skyW, skyH)), sky.material);
     skyDome.name = 'static-sky-dome';
     skyDome.renderOrder = 2;
     skyDome.matrixAutoUpdate = false;
@@ -201,6 +214,17 @@ export default defineRoom('doug-cassette-station', {
     await ctx.breathe();
     const underhive = await buildUnderhiveAndCanopy(root, res, blenderAssets, pbr, city.solids, perf, signAtlas, gltfCollector);
     await ctx.breathe();
+    const megaTransit = await buildMegaCityAndTransit(root, res, city.solids, perf, pbr, signAtlas, gltfCollector);
+    await ctx.breathe();
+
+    // Active GTA-style Storyline Waypoint Pillar (1 single lightweight shader draw call!)
+    const waypointBeacon = createWaypointBeaconMaterial('#facc15');
+    res.mat(waypointBeacon.material);
+    const waypointGeo = res.geo(new THREE.CylinderGeometry(0.55, 0.95, 22, 12, 1, true));
+    waypointGeo.translate(0, 11, 0);
+    const waypointMesh = new THREE.Mesh(waypointGeo, waypointBeacon.material);
+    waypointMesh.name = 'story-waypoint-beacon';
+    root.add(waypointMesh);
 
     // Emit ONE consolidated GPU InstancedMesh batch per repeated Blender GLB across the entire megacity!
     if (gltfCollector.tower.length > 0) {
@@ -275,6 +299,87 @@ export default defineRoom('doug-cassette-station', {
     root.add(playerDematShell);
 
     let dematFlash = 0;
+    const storyEngine = new Sector9StoryEngine();
+    let prevHeatStars = 0;
+    const visitedLandmarks = new Set<string>();
+
+    // Idle Book-Wander Mode ("turning pages of a book" along WOVEN_THREAD_PATH via holdPosition!)
+    let bookWanderActive = false;
+    let releaseBookWander: ((easeSeconds?: number) => void) | null = null;
+    let bookWanderProgress = 0;
+    let bookWanderLookYawOffset = 0;
+    let bookWanderLookPitchOffset = 0;
+    let lastBookWaypointIdx = -1;
+    let idleSeconds = 0;
+    let lastIdleX = 0;
+    let lastIdleY = 0;
+    let lastIdleZ = 0;
+    const wanderLookTarget = new THREE.Vector3();
+
+    const fireStoryTrigger = (ev: StoryTriggerEvent) => {
+      const beforeStars = storyEngine.getHeatStars();
+      const banner = storyEngine.recordTrigger(ev);
+      const afterStars = storyEngine.getHeatStars();
+      if (afterStars > beforeStars) {
+        activeAudio?.playWantedAlert();
+      }
+      if (banner) {
+        activeAudio?.playMissionPassed();
+        activeHud?.showMissionBanner(banner);
+      }
+    };
+
+    const stopBookWander = (easeSeconds = 0.65) => {
+      if (!bookWanderActive) return;
+      bookWanderActive = false;
+      const rel = releaseBookWander;
+      releaseBookWander = null;
+      lastBookWaypointIdx = -1;
+      bookWanderLookYawOffset = 0;
+      bookWanderLookPitchOffset = 0;
+      idleSeconds = 0;
+      activeHud?.setBookWanderPage(null);
+      rel?.(easeSeconds);
+    };
+
+    const startBookWander = (reasonToast?: string) => {
+      const p = ctx.player;
+      if (!p || bookWanderActive) return;
+      seatedSpot = null;
+      seatedInTrolley = false;
+      bookWanderActive = true;
+      bookWanderLookYawOffset = 0;
+      bookWanderLookPitchOffset = 0;
+      lastBookWaypointIdx = -1;
+      // Pick closest Woven Thread chapter as starting page
+      let nearestIdx = 0;
+      let nearestDist = Infinity;
+      for (let i = 0; i < WOVEN_THREAD_PATH.length; i++) {
+        const w = WOVEN_THREAD_PATH[i];
+        const d = Math.hypot(p.position.x - w.x, p.position.y - w.y, p.position.z - w.z);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestIdx = i;
+        }
+      }
+      bookWanderProgress = nearestIdx / WOVEN_THREAD_PATH.length;
+      releaseBookWander = p.holdPosition(
+        [p.position.x, p.position.y, p.position.z],
+        0,
+        (yawDelta, pitchDelta) => {
+          bookWanderLookYawOffset += yawDelta;
+          bookWanderLookPitchOffset = Math.max(-0.55, Math.min(0.55, bookWanderLookPitchOffset + pitchDelta));
+        },
+        () => {
+          bookWanderActive = false;
+          releaseBookWander = null;
+          activeHud?.setBookWanderPage(null);
+        },
+      );
+      activeAudio?.playPageTurn();
+      if (reasonToast) activeHud?.showToast(reasonToast);
+    };
+
     const narrative: NarrativeProgress = {
       orderedNoodles: false,
       visitedLoft: false,
@@ -292,6 +397,7 @@ export default defineRoom('doug-cassette-station', {
         seatedInTrolley = false;
         seatedSpot = null;
         narrative.teleportedFromBoundary = true;
+        fireStoryTrigger('boundary-warp');
         activeAudio?.playDematerializeWarp();
         activeHud?.showToast('⬡ BLOCK 32 BOUNDARY — Dematerialized into polygons & re-constructed at Sector 9!');
       },
@@ -509,6 +615,7 @@ export default defineRoom('doug-cassette-station', {
         if (activeNpc.id === 'renard-b612') {
           const { stage } = princeAndTraffic.triggerFoxTame();
           narrative.foxTameStage = stage;
+          fireStoryTrigger('fox-tame');
           npcLineIndex.set(activeNpc.id, stage);
           if (stage >= 2) {
             activeAudio?.playStarBells();
@@ -530,6 +637,7 @@ export default defineRoom('doug-cassette-station', {
       if (isNearRoseShrine(playerPos.x, playerPos.y, playerPos.z)) {
         const msg = princeAndTraffic.triggerTendRose();
         narrative.tendedRose = true;
+        fireStoryTrigger('rose-tend');
         activeAudio?.playStarBells();
         activeHud?.showToast(msg);
         return;
@@ -543,6 +651,7 @@ export default defineRoom('doug-cassette-station', {
       // Draw starlight water from the Little Prince's Luminous Desert Well!
       if (playerPos.y < 2.2 && Math.hypot(playerPos.x - DESERT_WELL_POS.x, playerPos.z - DESERT_WELL_POS.z) < 2.6) {
         const msg = cityDetails.triggerDrawWellWater();
+        fireStoryTrigger('desert-well');
         activeAudio?.playStarBells();
         activeHud?.showToast(msg);
         return;
@@ -550,6 +659,7 @@ export default defineRoom('doug-cassette-station', {
       // Order sizzling street takoyaki at the South Avenue Yatai Cart!
       if (playerPos.y < 2.2 && Math.hypot(playerPos.x - TAKOYAKI_CART_POS.x, playerPos.z - TAKOYAKI_CART_POS.z) < 2.7) {
         const msg = cityDistricts.triggerTakoyakiOrder();
+        fireStoryTrigger('takoyaki-order');
         activeAudio?.playVendingJingle();
         activeHud?.showToast(msg);
         return;
@@ -557,6 +667,7 @@ export default defineRoom('doug-cassette-station', {
       // Tip the North Avenue Midnight Synth-Busker & boost holographic EQ bars!
       if (playerPos.y < 2.2 && Math.hypot(playerPos.x - SYNTH_BUSKER_POS.x, playerPos.z - SYNTH_BUSKER_POS.z) < 2.7) {
         const msg = cityDistricts.triggerBuskerTip();
+        fireStoryTrigger('busker-tip');
         activeAudio?.playStarBells();
         activeHud?.showToast(msg);
         return;
@@ -564,6 +675,7 @@ export default defineRoom('doug-cassette-station', {
       // Drop a postcard into the B-612 Star-Mail Postbox & Flower Stand!
       if (playerPos.y < 2.2 && Math.hypot(playerPos.x - STAR_POSTBOX_POS.x, playerPos.z - STAR_POSTBOX_POS.z) < 2.7) {
         const msg = cityDistricts.triggerStarMail();
+        fireStoryTrigger('star-mail');
         activeAudio?.playStarBells();
         activeHud?.showToast(msg);
         return;
@@ -571,6 +683,7 @@ export default defineRoom('doug-cassette-station', {
       // Listen to the Sub-1 Underhive B-612 Subterranean Cistern Aquifer!
       if (Math.abs(playerPos.y - SUB_CISTERN_POS.y) < 1.8 && Math.hypot(playerPos.x - SUB_CISTERN_POS.x, playerPos.z - SUB_CISTERN_POS.z) < 3.0) {
         const msg = underhive.triggerCisternListen();
+        fireStoryTrigger('cistern-listen');
         activeAudio?.playStarBells();
         activeHud?.showToast(msg);
         return;
@@ -578,6 +691,7 @@ export default defineRoom('doug-cassette-station', {
       // Vent pressure on the Sub-2 Deep Geothermal Turbine Valve!
       if (Math.abs(playerPos.y - SUB_TURBINE_VALVE_POS.y) < 1.8 && Math.hypot(playerPos.x - SUB_TURBINE_VALVE_POS.x, playerPos.z - SUB_TURBINE_VALVE_POS.z) < 2.8) {
         const msg = underhive.triggerSumpValve();
+        fireStoryTrigger('sump-valve');
         activeAudio?.playDematerializeWarp();
         activeHud?.showToast(msg);
         return;
@@ -604,6 +718,7 @@ export default defineRoom('doug-cassette-station', {
       // 7th-Floor Cloud Nine Summit Rooftop Fire-Pit -> Ultra-Chill Vibe!
       if (playerPos.y > SPIRE_FLOORS[6] - 1.5 && Math.hypot(playerPos.x - SPIRE_CENTER.x, playerPos.z - SPIRE_CENTER.z) < 6.5) {
         skySpire.triggerRooftopChill();
+        fireStoryTrigger('cloud-nine-chill');
         activeAudio?.playStarBells();
         activeHud?.showToast('☁️ CLOUD NINE ROOFTOP — Warm embers drift toward Asteroid B-612 & the laughing stars.');
         return;
@@ -611,6 +726,7 @@ export default defineRoom('doug-cassette-station', {
       // 1st-Floor Lucky Static Casino -> Spin Neon Slots & Jackpot Wheel!
       if (playerPos.y < 2.5 && Math.hypot(playerPos.x - SPIRE_CENTER.x, playerPos.z - SPIRE_CENTER.z) < 5.5) {
         const msg = skySpire.triggerCasinoSpin();
+        fireStoryTrigger('casino-spin');
         activeAudio?.playVendingJingle();
         activeHud?.showToast(msg);
         return;
@@ -619,12 +735,14 @@ export default defineRoom('doug-cassette-station', {
       if (playerPos.y > FLOOR_3_Y - 1.2 && Math.hypot(playerPos.x - -10.2, playerPos.z - -12.8) < 3.6) {
         interiors.triggerSignalPulse();
         narrative.pulsedRooftopSignal = true;
+        fireStoryTrigger('pirate-radio');
         activeAudio?.playSignalPulse();
         activeHud?.showToast('📡 PIRATE TX 88.4 MHz — Rain parts across Sector 9! Look up at the golden star-bells!');
         return;
       }
       // 2nd-Floor Deckard's Rain Loft Esper Photo Terminal
       if (playerPos.y > FLOOR_2_Y - 1.0 && playerPos.y < FLOOR_3_Y - 1.0 && Math.hypot(playerPos.x - -10.2, playerPos.z - -13.9) < 3.4) {
+        fireStoryTrigger('esper-scan');
         activeAudio?.playCrtClick();
         activeHud?.showToast('🔍 ESPER SCAN: "Enhance 224 to 176... Polygon seam confirmed at Block 32."');
         return;
@@ -632,6 +750,7 @@ export default defineRoom('doug-cassette-station', {
       if (playerPos.y < 2.2 && Math.hypot(playerPos.x - (NOODLE_BAR_POS.x + 2.6), playerPos.z - NOODLE_BAR_POS.z) < 3.6) {
         city.playerNoodleBowl.visible = true;
         narrative.orderedNoodles = true;
+        fireStoryTrigger('noodle-order');
         activeAudio?.playNoodleOrder();
         activeHud?.showToast('Chef Kenta slides a steaming bowl of White Dragon miso onto the counter!');
       } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - ANALOG_SHOP_POS.x, playerPos.z - ANALOG_SHOP_POS.z) < 4.2) {
@@ -639,6 +758,7 @@ export default defineRoom('doug-cassette-station', {
         const m = city.mainCrtScreen.material as THREE.MeshBasicMaterial;
         m.map = city.crtTextures[crtChannel];
         m.needsUpdate = true;
+        fireStoryTrigger('analog-crt');
         activeAudio?.playCrtClick();
         activeHud?.showToast(`Analog Ghost CRT tuned to Channel ${crtChannel + 1}`);
       } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - CONBINI_POS.x, playerPos.z - CONBINI_POS.z) < 4.2) {
@@ -714,6 +834,21 @@ export default defineRoom('doug-cassette-station', {
           );
           return ecoSaver;
         },
+        onCycleMission: () => {
+          activeAudio?.unlock();
+          const next = storyEngine.cycleStoryline();
+          activeAudio?.playDialogueBlip();
+          activeHud?.showToast(`📜 Switched storyline → ${next.name}: ${next.tagline}`);
+        },
+        onToggleBookWander: () => {
+          activeAudio?.unlock();
+          if (bookWanderActive) {
+            stopBookWander(0.55);
+            activeHud?.showToast('📖 Chronicle Wander paused — you have control.');
+          } else {
+            startBookWander('📖 CHRONICLE WANDER — Turning pages along the Woven Thread...');
+          }
+        },
       });
 
       if (perf.isIPhone) {
@@ -721,14 +856,47 @@ export default defineRoom('doug-cassette-station', {
       }
 
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.code !== 'KeyT' || e.repeat) return;
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-        triggerTalkOrInteract();
+        idleSeconds = 0;
+
+        if (bookWanderActive) {
+          if (
+            e.code === 'KeyB' ||
+            e.code === 'Escape' ||
+            e.code === 'KeyW' ||
+            e.code === 'KeyA' ||
+            e.code === 'KeyS' ||
+            e.code === 'KeyD' ||
+            e.code === 'ArrowUp' ||
+            e.code === 'ArrowDown' ||
+            e.code === 'ArrowLeft' ||
+            e.code === 'ArrowRight' ||
+            e.code === 'Space'
+          ) {
+            stopBookWander(0.55);
+            activeHud?.showToast('📖 Returned from Chronicle Wander.');
+            return;
+          }
+        }
+
+        if (e.repeat) return;
+        if (e.code === 'KeyT') {
+          triggerTalkOrInteract();
+        } else if (e.code === 'KeyM') {
+          activeAudio?.unlock();
+          const next = storyEngine.cycleStoryline();
+          activeAudio?.playDialogueBlip();
+          activeHud?.showToast(`📜 Storyline: ${next.name} — ${next.tagline}`);
+        } else if (e.code === 'KeyB') {
+          activeAudio?.unlock();
+          startBookWander('📖 CHRONICLE WANDER — Turning pages along the Woven Thread (press any key to resume)');
+        }
       };
       window.addEventListener('keydown', onKeyDown);
 
       return () => {
+        stopBookWander(0);
         window.removeEventListener('keydown', onKeyDown);
         activeAudio?.dispose();
         activeAudio = null;
@@ -778,15 +946,19 @@ export default defineRoom('doug-cassette-station', {
       const underground = playerPos !== null && playerPos.y < -1.5;
       if (underground) {
         fog.color.copy(fogColorSub);
-        fog.density = 0.032 + perf.fogDensityBoost;
-        hemi.intensity = 0.22;
-        keyLight.intensity = 0.14;
+        fog.density = 0.028 + perf.fogDensityBoost;
+        hemi.intensity = 0.24;
+        keyLight.intensity = 0.16;
       } else {
         fogColorTmp.copy(fogColorNight).lerp(fogColorDay, cycle.daylight * 0.72);
         fog.color.copy(fogColorTmp);
-        fog.density = 0.0155 + perf.fogDensityBoost + cycle.rainIntensity * 0.0085;
-        hemi.intensity = 0.34 + cycle.daylight * 0.24;
-        keyLight.intensity = 0.38 + cycle.daylight * 0.34;
+        // Altitude-aware fog: moody Blade Runner smog at street level, thinning cleanly at high altitude
+        // so the 3× wider & 5× higher (225m) arcology skyline, subways & hover-cars shine crisply!
+        const altClear = playerPos ? Math.max(0, Math.min(1, (playerPos.y - 18) / 95)) : 0;
+        const streetFog = 0.0145 + perf.fogDensityBoost + cycle.rainIntensity * 0.0075;
+        fog.density = streetFog * (1 - altClear * 0.78) + 0.0024 * altClear;
+        hemi.intensity = 0.36 + cycle.daylight * 0.24 + altClear * 0.14;
+        keyLight.intensity = 0.40 + cycle.daylight * 0.34 + altClear * 0.18;
       }
       activeAudio?.setRainLevel(underground ? cycle.rainIntensity * 0.22 : cycle.rainIntensity);
 
@@ -817,6 +989,7 @@ export default defineRoom('doug-cassette-station', {
       }
       if (trolleyState.departedEvent && playerPos && (seatedInTrolley || isInsideTrolleyCabin(playerPos.x, playerPos.y, playerPos.z))) {
         ridingTrolley = true;
+        fireStoryTrigger('trolley-ride');
         activeAudio?.playTrolleyBell();
         activeHud?.showToast('🚋 Doors locked! Riding Line 09 Westward toward the Block 32 Polygon Boundary...');
       }
@@ -864,6 +1037,16 @@ export default defineRoom('doug-cassette-station', {
         }
         skySpire.update(effDt, elapsed, pY);
         underhive.update(effDt, elapsed);
+        const { subwayArrived } = megaTransit.update(effDt, elapsed, pY);
+        if (subwayArrived && !isPreview && playerPos) {
+          if (subwayArrived.id === 'U-01' && playerPos.y < -1.0) {
+            activeAudio?.playSubwayRumble();
+            activeHud?.showToast('🚇 LINE U-01 UNDERGROUND MAGLEV arriving at Sector 9 Sub-1 Platform!');
+          } else if (subwayArrived.id === 'M-02' && playerPos.y > 12 && playerPos.y < 32) {
+            activeAudio?.playSubwayRumble();
+            activeHud?.showToast('🚝 LINE M-02 CANOPY MONORAIL gliding past Sky-Rail Station!');
+          }
+        }
         characterPool.syncMatrices();
       }
 
@@ -885,6 +1068,20 @@ export default defineRoom('doug-cassette-station', {
         zoneLight0.intensity = 14;
         zoneLight1.intensity = 10;
         if (zoneLight2) zoneLight2.intensity = 8;
+      } else if (pY >= 78.0) {
+        // Corporate Penthouse (115m) & Stratosphere Apex Citadel (185m) — crisp obsidian-gold & neon twilight
+        const anchorY = pY >= 150 ? APEX_SPIRE_Y : PENTHOUSE_Y;
+        zoneLight0.color.set('#fde047');
+        zoneLight0.position.set(-21.0, anchorY + 4.2, -20.0);
+        zoneLight0.intensity = 22;
+        zoneLight1.color.set('#22d3ee');
+        zoneLight1.position.set(-12.0, anchorY + 3.6, -15.0);
+        zoneLight1.intensity = 16;
+        if (zoneLight2) {
+          zoneLight2.color.set('#f43f5e');
+          zoneLight2.position.set(-26.0, anchorY + 4.0, -24.0);
+          zoneLight2.intensity = 14;
+        }
       } else if (pY >= 24.0) {
         // 7F Cloud Nine Rooftop: crackling warm fire-pit + turquoise onsen shimmer + golden starlight
         const chill = skySpire.getChillGlow();
@@ -1003,8 +1200,8 @@ export default defineRoom('doug-cassette-station', {
           activeHud?.showToast('Entered Deckard\'s 2nd-Floor Rain Loft — inspect the Esper Terminal or climb to 3F Roof!');
         }
 
-        // Block 32 Boundary Polygon Dematerialization Visuals (works on foot, flying AND riding the trolley!)
-        const boundary = computePlayerBoundaryFactor(ridingTrolley ? trolleyState.x : playerPos.x, playerPos.z);
+        // Block 32 Boundary Polygon Dematerialization Visuals (street-level only; skyways above 8m expand 5x!)
+        const boundary = computePlayerBoundaryFactor(ridingTrolley ? trolleyState.x : playerPos.x, playerPos.z, playerPos.y);
         const rideFade = ridingTrolley ? Math.max(0, Math.min(1, (-trolleyState.x - 19.5) / 11.5)) : 0;
         const effectiveDemat = Math.max(boundary.dematerialize01, rideFade);
         const shellOp = Math.max(effectiveDemat * 0.92, dematFlash * 0.9);
@@ -1027,10 +1224,25 @@ export default defineRoom('doug-cassette-station', {
           if (!city.playerNoodleBowl.visible) {
             city.playerNoodleBowl.visible = true;
             narrative.orderedNoodles = true;
+            fireStoryTrigger('noodle-order');
             activeAudio?.playNoodleOrder();
             activeHud?.showToast('Chef Kenta slides a steaming bowl of White Dragon miso onto the counter!');
           }
         }
+
+        // Proximity storyline landmark discoveries (Subway U-01, Sky-Station 22m, Sky-Express 58m, Penthouse 115m, Apex 185m!)
+        const checkLandmark = (id: string, target: { x: number; y: number; z: number }, rad: number, ev: StoryTriggerEvent, toast: string) => {
+          if (!visitedLandmarks.has(id) && Math.hypot(playerPos.x - target.x, (playerPos.y - target.y) * 1.1, playerPos.z - target.z) < rad) {
+            visitedLandmarks.add(id);
+            fireStoryTrigger(ev);
+            activeHud?.showToast(toast);
+          }
+        };
+        checkLandmark('sub-u01', SUB_STATION_POS, 5.2, 'subway-u01-visit', '🚇 Discovered Line U-01 Subterranean Maglev Station (-4.2m)!');
+        checkLandmark('sky-station', SKY_STATION_POS, 7.5, 'sky-station-visit', '🚝 Arrived at Mid-Air Canopy Monorail Station (22m)!');
+        checkLandmark('sky-express', SKY_EXPRESS_POS, 8.5, 'sky-express-visit', '🚄 Reached Line S-03 Shinkansen Sky-Express Observation Deck (58m)!');
+        checkLandmark('penthouse', PENTHOUSE_POS, 9.5, 'penthouse-visit', '🏙️ Arrived at Corporate Penthouse Sky-Deck (115m)!');
+        checkLandmark('apex-vault', APEX_VAULT_POS, 9.5, 'apex-vault-visit', '👑 Breached Stratosphere Apex Citadel Vault (185m)!');
 
         // Cycle CRT monitor channel inside/outside Analog Ghost!
         if (crtCooldown <= 0 && playerPos.y > -1.0 && playerPos.y < 2.0 && Math.hypot(playerPos.x - ANALOG_SHOP_POS.x, playerPos.z - ANALOG_SHOP_POS.z) < 3.2) {
@@ -1049,11 +1261,19 @@ export default defineRoom('doug-cassette-station', {
           activeAudio?.playVendingJingle();
         }
 
-        // Discover all 14 Hidden Blade Runner, Necromunda & Little Prince Secrets!
+        // Discover all 24 Hidden Blade Runner, Dwarf Fortress, GTA & Little Prince Secrets!
         for (const egg of EASTER_EGGS) {
-          if (!foundEggs.has(egg.id) && Math.hypot(playerPos.x - egg.x, playerPos.y - egg.y, playerPos.z - egg.z) < 2.1) {
+          if (!foundEggs.has(egg.id) && Math.hypot(playerPos.x - egg.x, playerPos.y - egg.y, playerPos.z - egg.z) < 2.35) {
             foundEggs.add(egg.id);
             narrative.secretsFound = foundEggs.size;
+            fireStoryTrigger('secret-found');
+            storyEngine.appendPage(
+              `SECRET #${foundEggs.size} / ${EASTER_EGGS.length}`,
+              egg.name,
+              egg.lore,
+              'artifact',
+              egg.color,
+            );
             if (egg.id === 'b612-glass-rose' || egg.id === 'box-with-sheep' || egg.id === 'golden-scarf-note' || egg.id === 'clock-orrery-key' || egg.id === 'underhive-cistern-pearl') {
               activeAudio?.playStarBells();
             } else {
@@ -1162,6 +1382,76 @@ export default defineRoom('doug-cassette-station', {
         const discovered = foundEggs.has(ev.id);
         ev.halo.scale.setScalar(discovered ? 1.4 + Math.sin(elapsed * 3.2) * 0.14 : 0.95 + Math.sin(elapsed * 2.2 + i) * 0.08);
       });
+
+      // Step GTA Storyline + Dwarf Fortress Emergent Chronicle + Waypoint Pillar + Idle Book-Wander!
+      const storyStep = storyEngine.update(safeDt);
+      if (storyStep.emergentToast && !isPreview && !bookWanderActive) {
+        activeHud?.showToast(storyStep.emergentToast);
+      }
+      if (storyStep.banner && !isPreview) {
+        activeAudio?.playMissionPassed();
+        activeHud?.showMissionBanner(storyStep.banner);
+      }
+      const curStars = storyEngine.getHeatStars();
+      if (curStars > prevHeatStars && !isPreview) {
+        activeAudio?.playWantedAlert();
+      }
+      prevHeatStars = curStars;
+
+      const objSnap = storyEngine.getActiveSnapshot(
+        playerPos ? playerPos.x : 0,
+        playerPos ? playerPos.y : 0,
+        playerPos ? playerPos.z : 0,
+      );
+      waypointMesh.visible = !objSnap.completed;
+      if (waypointMesh.visible) {
+        waypointMesh.position.set(objSnap.target.x, objSnap.target.y, objSnap.target.z);
+        waypointBeacon.uColor.value.set(objSnap.accentColor);
+      }
+
+      // Idle Book-Wander Mode: automatically engages after 28s standing still (or anytime via [B]!)
+      if (playerPos && ctx.player && !isPreview) {
+        if (bookWanderActive) {
+          bookWanderProgress = (bookWanderProgress + safeDt * 0.0085) % 1;
+          const sample = Sector9StoryEngine.sampleWovenThread(bookWanderProgress);
+          const cam = ctx.player.camera;
+          cam.position.set(sample.pos[0], sample.pos[1], sample.pos[2]);
+          wanderLookTarget.set(sample.lookAt[0], sample.lookAt[1], sample.lookAt[2]);
+          cam.lookAt(wanderLookTarget);
+          if (Math.abs(bookWanderLookYawOffset) > 1e-4 || Math.abs(bookWanderLookPitchOffset) > 1e-4) {
+            cam.rotateY(bookWanderLookYawOffset);
+            cam.rotateX(bookWanderLookPitchOffset);
+          }
+          if (sample.waypointIndex !== lastBookWaypointIdx) {
+            lastBookWaypointIdx = sample.waypointIndex;
+            activeAudio?.playPageTurn();
+            const latest = storyEngine.pages[storyEngine.pages.length - 1];
+            activeHud?.setBookWanderPage({
+              pageIndex: sample.waypointIndex,
+              pageTotal: WOVEN_THREAD_PATH.length,
+              chapterTitle: sample.chapterTitle,
+              district: sample.district,
+              chronicleNote: sample.chronicleNote,
+              emergentTitle: latest?.kind === 'emergent' || latest?.kind === 'artifact' ? latest.title : undefined,
+              emergentBody: latest?.kind === 'emergent' || latest?.kind === 'artifact' ? latest.body : undefined,
+            });
+          }
+        } else {
+          const moved3D = Math.hypot(playerPos.x - lastIdleX, playerPos.y - lastIdleY, playerPos.z - lastIdleZ);
+          lastIdleX = playerPos.x;
+          lastIdleY = playerPos.y;
+          lastIdleZ = playerPos.z;
+          if (moved3D < 0.015 && !seatedSpot && !ridingTrolley && !activeNpc) {
+            idleSeconds += safeDt;
+            if (idleSeconds >= 28.0) {
+              startBookWander('📖 Idle Chronicle Wander engaged — turning pages along the Woven Thread (move to resume)');
+            }
+          } else {
+            idleSeconds = 0;
+          }
+        }
+        activeHud?.updateMission(objSnap, bookWanderActive);
+      }
 
       activeHud?.updateStatus(cycle, trolleyState, foundEggs.size, EASTER_EGGS.length, perf.isIPhone ? liveFps : undefined);
     };

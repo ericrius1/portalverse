@@ -2,6 +2,30 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Sector 9 Megacity 3×/5× Expansion, Multi-Level Subways, Hover-Cars, Wide/Spiral Stairs, Emergent Stories + New Edward Hopper World (`eric-hopper-nighthawks`) (2026-12-01)
+
+### Added
+
+- **Sector 9 Rain Corner (`doug-cassette-station`) — 3× Wider & 5× Higher Megacity, Multi-Level Subways & 6-Class Hover-Car Skyways (`megaCityAndTransit.ts`, `terrain.ts`, `shaders.ts`, `index.ts`):**
+  - Expanded walkable/flyable megacity envelope (`ctx.setWalkBounds` to `±165 m × 235 m` tall, 440 m static sky dome, altitude-aware fog) with GPU-instanced stepped Tyrell-style brutalist megapyramids (`105–220 m`), 225 m arcology needles with blinking aviation beacons, sweeping orbital sky-searchlights, outer Blender tower clusters folded into `gltfCollector` (0 extra draw calls), and giant high-altitude billboards folded into `SignAtlas` (0 extra draw calls).
+  - Built a **4-level Subway & Maglev Network**: Underground **Line U-01** (`-4.2 m` glass-walled tunnel stopping at Sub-1 station), Elevated **Line M-02** Canopy Monorail (`18.5 m`), **Line S-03** Shinkansen Sky-Express circular orbit (`56 m`), and **Line H-04** Stratosphere Hyper-Maglev (`128 m`) — all 20 train cars rendered in 3 `InstancedMesh` draws.
+  - Built **6 distinct sculpted Hover-Car classes** (`police-spinner`, `hover-cab`, `cargo-barge`, `hyper-coupe`, `sky-limo`, `ramen-van`) cruising 6 altitude tiers (`13.5 m..168 m`, 120 vehicles desktop / 48 mobile in 12 draws) plus **100% GPU-animated distant skyway traffic light-streams** (`createSkyTrafficStreamMaterial`, 640 desktop / 220 mobile ribbons in 1 draw call at 0 ms CPU).
+  - Added 4 walkable high-altitude sky-decks (**Mid-Air Monorail Station 22 m**, **Sky-Express Deck & Grand Canyon Bridge 58 m**, **Corporate Penthouse 115 m**, **Stratosphere Apex Citadel 185 m**), expanded hidden secrets from **14 → 24**, and extended the unified 3-PointLight Zone Rig cleanly to cover Penthouse & Apex elevations without adding lights.
+- **Bulletproof Widened Stairways, 3 Monumental Walkable Spiral Staircases & Golden Woven Thread (`terrain.ts`, `megaCityAndTransit.ts`):**
+  - Eliminated stair clip/fall-through by widening all linear stairs (`2.2–2.8 m`), splitting `stationHeight` vertical reach (`stairReachY = fromY + 1.45` for stairs/spirals vs. crisp `deckReachY = fromY + 0.55` for flat decks), and adding lateral stair cushions (`0.28 m`) + glowing curb rails.
+  - Added 3 Dwarf Fortress–inspired architectural **walkable spiral staircases** (`sampleSpiralStairHeight`): **Sunken Fortress Basalt Well-Spiral** (`-8.4 m ↔ 4.4 m`), **Grand Spire Brass & Glass Sky-Helix** (`0.14 m ↔ 58 m`), and **Stratosphere Citadel Obsidian Helix** (`58 m ↔ 185 m`), plus a coherent lantern-and-medallion **Woven Thread** (`WOVEN_THREAD_PATH`) guiding wanderers through every z-level.
+- **GTA 6–Style Storylines, Dwarf Fortress Emergent Chronicle & Book-Page Idle Wander (`storyEngine.ts`, `audioHud.ts`, `index.ts`):**
+  - Added **3 switchable multi-act storylines** (`[M]`: *The Block 32 Heist*, *Midnight Street Syndicate*, *The Little Prince's Frequency*) with live distance/bearing HUD tracker, translucent TSL objective waypoint pillar (`createWaypointBeaconMaterial`), **Wanted/Heat Stars (`0..3`)**, cinematic *MISSION PASSED* banners, and Web Audio triumph/subway/alert/page-turn stings.
+  - Added a **Dwarf Fortress–inspired Emergent Chronicle simulation** with 5 living factions, 6 named residents with dynamic moods/grudges/Fey Moods forging masterwork artifacts, and numbered literary **Chronicle Pages**.
+  - Added **Book-Page Idle Wander Mode (`[B]` or auto-engages after 28 s idle)** using `ctx.player.holdPosition(...)` to glide smoothly along `WOVEN_THREAD_PATH` and turn illustrated narrative pages like reading a novel.
+- **Brand-New Edward Hopper World (`worlds/eric-hopper-nighthawks/`, registered in `registry.json`):**
+  - Reimagined the entire vertical megacity, multi-level transit, wide/spiral stair architecture, Woven Thread promenade, Dwarf Fortress emergent chronicle, noir storylines, and Book-Page Idle Wander mode in a painterly **1942 Edward Hopper** aesthetic: **Phillies Nighthawks Diner**, **Early Sunday Morning** brick shopfronts & spinning barber pole, **New York Movie** marquee, **2F Chop Suey**, **Mobilgas**, **Rooms by the Sea (58 m)**, **Art Deco Penthouse (115 m)**, and **Cape Cod Sky-Lighthouse (165 m)**; 4-level 1940s IND Subway & Elevated El-trains; 6 vintage 1940s vehicle classes; 3 monumental spiral staircases; 18 hidden Hopper secrets; 3 noir storylines + *Painterly Reverie* artifact events; 145 total draw calls, `<= 3` PointLights, and `204 KB` total room folder size.
+
+### Design & engineering decisions
+
+- **Fixing stair fall-through at the root:** Players previously fell through narrow (`1.2–1.6 m`) stairs whenever sprinting diagonally or climbing steeply exceeded the tight `fromY + 0.95` step capture. Separating generous stair/spiral capture (`+1.45 m`) from flat deck step-up (`+0.55 m`), widening every ramp physically and visually, and carving clean stairwell openings for each spiral shaft makes ascending/descending all 185+ vertical meters effortless without overhead floors prematurely grabbing the player.
+- **Scaling 3× wider & 5× higher without hurting 8 GB laptops or phones:** Every new megacity landmark, skyscraper, spiral stair tread, 4-level train, 6-class hover-car fleet, and woven-thread lantern uses GPU `InstancedMesh` batching, vertex-color folding, `SignAtlas` / `gltfCollector` reuse, and 0 ms CPU TSL shaders, while keeping active `PointLight`s strictly capped at `<= 3` in both rooms.
+
 ## Sector 9 Rain Corner (`doug-cassette-station`) — Restored Full Complex City & 7F Cloud Nine with Sign Texture Atlases, GPU-Instanced Characters, Vertex-Color Batching & Zero-CPU Weather (2026-12-01)
 
 ### Changed
