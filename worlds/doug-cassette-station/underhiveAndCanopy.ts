@@ -12,7 +12,12 @@ import {
 import type { BlenderAssetPack, ResourceBag } from './city';
 import type { CityPbrMaterialPack } from './pbrMaterials';
 import type { IPhonePerformanceProfile } from './iphoneMode';
-import { buildInstancedGltfGroup, mergeStaticMeshesInGroup } from './perfBatch';
+import {
+  buildInstancedGltfGroup,
+  mergeStaticMeshesInGroup,
+  type GltfInstanceCollector,
+} from './perfBatch';
+import type { SignAtlasHandle } from './signAtlas';
 
 export interface UnderhiveAndCanopyHandle {
   triggerCisternListen: () => string;
@@ -80,6 +85,8 @@ export async function buildUnderhiveAndCanopy(
   pbr: CityPbrMaterialPack,
   solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] },
   perf: IPhonePerformanceProfile,
+  signAtlas?: SignAtlasHandle,
+  gltfCollector?: GltfInstanceCollector,
 ): Promise<UnderhiveAndCanopyHandle> {
   const sScale = perf.signScale;
   const g = new THREE.Group();
@@ -286,13 +293,17 @@ export async function buildUnderhiveAndCanopy(
     { x: 26.8, y: 15.6, z: 0.0, ry: Math.PI / 2 + 0.05, sx: 1.24 },
   ];
   const gantryCount = perf.isIPhone ? 4 : gantrySpecs.length;
-  canopyGroup.add(
-    buildInstancedGltfGroup(
-      assets.pipeGantry.scene,
-      gantrySpecs.slice(0, gantryCount),
-      'instanced-pipe-gantries',
-    ),
-  );
+  if (gltfCollector) {
+    gltfCollector.pipeGantry.push(...gantrySpecs.slice(0, gantryCount));
+  } else {
+    canopyGroup.add(
+      buildInstancedGltfGroup(
+        assets.pipeGantry.scene,
+        gantrySpecs.slice(0, gantryCount),
+        'instanced-pipe-gantries',
+      ),
+    );
+  }
 
   await breathe();
 
@@ -365,17 +376,42 @@ export async function buildUnderhiveAndCanopy(
       addBox(swGroup, wallLen * 0.65, 0.16, spanZ + 0.52, midX - signFace * 0.5, spec.topY + 2.65, midZ, pbr.rustIron);
       addBox(swGroup, 0.16, 2.65, 0.16, spec.topX, spec.topY + 1.32, spec.minZ - 0.1, pbr.steel);
       addBox(swGroup, 0.16, 2.65, 0.16, spec.topX, spec.topY + 1.32, spec.maxZ + 0.1, pbr.steel);
-      const sTex = makeIndustrialSign(res, 256, 80, '#100b08', '#d97706', [
-        { text: spec.label, color: '#fde68a', size: 20, y: 28 },
-        { text: '▼ SUB-1 UNDERHIVE • -4.2M', color: '#5eead4', size: 15, y: 58 },
-      ], sScale);
-      const sMesh = new THREE.Mesh(
-        res.geo(new THREE.PlaneGeometry(spanZ + 0.2, 0.68)),
-        res.mat(new THREE.MeshBasicMaterial({ map: sTex, side: THREE.DoubleSide })),
-      );
-      sMesh.position.set(spec.topX + signFace * 0.08, spec.topY + 2.38, midZ);
-      sMesh.rotation.y = signFace > 0 ? Math.PI / 2 : -Math.PI / 2;
-      swGroup.add(sMesh);
+      if (signAtlas) {
+        signAtlas.addSignMesh(swGroup, {
+          width: 256,
+          height: 80,
+          bg: '#100b08',
+          border: '#d97706',
+          accent: '#5eead4',
+          style: 'industrial-hazard',
+          icon: 'hazard',
+          lines: [
+            { text: spec.label, color: '#fde68a', size: 20, y: 28 },
+            { text: '▼ SUB-1 UNDERHIVE • -4.2M', color: '#5eead4', size: 15, y: 58 },
+          ],
+        }, {
+          worldW: spanZ + 0.2,
+          worldH: 0.68,
+          x: spec.topX + signFace * 0.08,
+          y: spec.topY + 2.38,
+          z: midZ,
+          ry: signFace > 0 ? Math.PI / 2 : -Math.PI / 2,
+          emissive: 1.2,
+          flickerAmt: 0.25,
+        });
+      } else {
+        const sTex = makeIndustrialSign(res, 256, 80, '#100b08', '#d97706', [
+          { text: spec.label, color: '#fde68a', size: 20, y: 28 },
+          { text: '▼ SUB-1 UNDERHIVE • -4.2M', color: '#5eead4', size: 15, y: 58 },
+        ], sScale);
+        const sMesh = new THREE.Mesh(
+          res.geo(new THREE.PlaneGeometry(spanZ + 0.2, 0.68)),
+          res.mat(new THREE.MeshBasicMaterial({ map: sTex, side: THREE.DoubleSide })),
+        );
+        sMesh.position.set(spec.topX + signFace * 0.08, spec.topY + 2.38, midZ);
+        sMesh.rotation.y = signFace > 0 ? Math.PI / 2 : -Math.PI / 2;
+        swGroup.add(sMesh);
+      }
     }
 
     // Dim sodium tube light along the stairwell interior wall
@@ -447,8 +483,12 @@ export async function buildUnderhiveAndCanopy(
     addBox(sub1, 1.35, 0.05, 0.22, 0, SUB_1_Y + 0.03, z, grateMat);
   }
 
-  // Ribbed concrete tunnel arches & flickering caged amber bulkhead lamps along the Main Spine!
-  const subFlickerMats: THREE.MeshStandardMaterial[] = [];
+  // Ribbed concrete tunnel arches & 2 shared alternating bulkhead lamp flicker materials (2 draws instead of 11!)
+  const subFlickerMats: THREE.MeshStandardMaterial[] = [
+    res.mat(new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#d97706', emissiveIntensity: 1.85 })),
+    res.mat(new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#d97706', emissiveIntensity: 1.85 })),
+  ];
+  let archIdx = 0;
   for (let z = -18; z <= 25; z += 4.2) {
     // Skip arch pillars where cross-galleries intersect
     const inCross = (z > -19.8 && z < -15.8) || (z > -3.5 && z < 3.5) || (z > 14.8 && z < 20.5) || (z > 23.2);
@@ -457,13 +497,7 @@ export async function buildUnderhiveAndCanopy(
       addBox(sub1, 0.36, sub1WallH, 0.42, 4.22, sub1MidY, z, pbr.steel);
     }
     addBox(sub1, 8.8, 0.34, 0.42, 0, sub1CeilY - 0.16, z, pbr.rustIron);
-    const lMat = res.mat(new THREE.MeshStandardMaterial({
-      color: '#fde68a',
-      emissive: '#d97706',
-      emissiveIntensity: 1.85,
-    }));
-    subFlickerMats.push(lMat);
-    addBox(sub1, 1.1, 0.12, 0.24, 0, sub1CeilY - 0.34, z, lMat);
+    addBox(sub1, 1.1, 0.12, 0.24, 0, sub1CeilY - 0.34, z, subFlickerMats[archIdx++ & 1]);
   }
   // Overhead rusty ceiling pipes running the full length of the Main Spine & West Collector
   const subPipe = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.18, 0.18, 46, 8).rotateX(Math.PI / 2)), pbr.rustIron);
@@ -474,14 +508,7 @@ export async function buildUnderhiveAndCanopy(
   westPipe.position.set(-13.8, sub1CeilY - 0.28, 0.2);
   sub1.add(subPipe, subPipe2, westPipe);
 
-  // Local underground PointLights so Sub-1 & Sub-2 feel rich and atmospheric even far below street lights!
-  const subLight1 = new THREE.PointLight('#d97706', 14, 22, 1.4);
-  subLight1.position.set(0, SUB_1_Y + 3.0, 0);
-  const subLight2 = new THREE.PointLight('#0d9488', 14, 20, 1.4);
-  subLight2.position.set(6.4, SUB_1_Y + 2.8, 17.8);
-  const subLight3 = new THREE.PointLight('#c2410c', 14, 22, 1.4);
-  subLight3.position.set(-12.4, SUB_1_Y + 2.8, -1.0);
-  sub1.add(subLight1, subLight2, subLight3);
+  // Underground lighting is powered dynamically by the unified 3-PointLight Zone Rig in index.ts!
 
   // Airtight visual + solid perimeter walls for ALL Sub-1 corridors (cleanly segmented around every open junction!)
   const addSub1Wall = (minX: number, maxX: number, minZ: number, maxZ: number) => {
@@ -536,14 +563,30 @@ export async function buildUnderhiveAndCanopy(
     addBox(sub1, 0.42, 0.36, 0.48, 11.4, SUB_1_Y + 1.45, -1.2 + m * 1.2, darkMetal);
     addBox(sub1, 0.06, 0.26, 0.36, 11.16, SUB_1_Y + 1.45, -1.2 + m * 1.2, m === 1 ? rustAmberGlow : tealGlow);
   }
-  const ripperSignTex = makeIndustrialSign(res, 256, 96, '#0b0e12', '#0d9488', [
-    { text: 'UNDERHIVE RIPPER & BROTH', color: '#5eead4', size: 17, y: 34 },
-    { text: 'NO ID • CASH OR CRED-CHIP', color: '#fdba74', size: 14, y: 68 },
-  ], sScale);
-  const ripperSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(2.8, 0.9)), res.mat(new THREE.MeshBasicMaterial({ map: ripperSignTex, side: THREE.DoubleSide })));
-  ripperSign.position.set(8.8, SUB_1_Y + 2.65, 0);
-  ripperSign.rotation.y = -Math.PI / 2;
-  sub1.add(ripperSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(sub1, {
+      width: 256,
+      height: 96,
+      bg: '#0b0e12',
+      border: '#0d9488',
+      accent: '#fdba74',
+      style: 'industrial-hazard',
+      icon: 'ramen',
+      lines: [
+        { text: 'UNDERHIVE RIPPER & BROTH', color: '#5eead4', size: 17, y: 34 },
+        { text: 'NO ID • CASH OR CRED-CHIP', color: '#fdba74', size: 14, y: 68 },
+      ],
+    }, { worldW: 2.8, worldH: 0.9, x: 8.8, y: SUB_1_Y + 2.65, z: 0, ry: -Math.PI / 2, emissive: 1.2, flickerAmt: 0.28 });
+  } else {
+    const ripperSignTex = makeIndustrialSign(res, 256, 96, '#0b0e12', '#0d9488', [
+      { text: 'UNDERHIVE RIPPER & BROTH', color: '#5eead4', size: 17, y: 34 },
+      { text: 'NO ID • CASH OR CRED-CHIP', color: '#fdba74', size: 14, y: 68 },
+    ], sScale);
+    const ripperSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(2.8, 0.9)), res.mat(new THREE.MeshBasicMaterial({ map: ripperSignTex, side: THREE.DoubleSide })));
+    ripperSign.position.set(8.8, SUB_1_Y + 2.65, 0);
+    ripperSign.rotation.y = -Math.PI / 2;
+    sub1.add(ripperSign);
+  }
   // Stools along counter (matches sub1-ripper-stool!)
   for (const sz of [-0.6, 0.4, 1.4]) {
     const leg = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.05, 0.07, 0.54, 8)), pbr.rustIron);
@@ -608,14 +651,30 @@ export async function buildUnderhiveAndCanopy(
     { minX: -11.0, maxX: -5.2, minZ: -0.68, maxZ: -0.45, minY: SUB_2_Y, maxY: SUB_1_Y + 1.1 },
     { minX: -11.0, maxX: -5.2, minZ: -2.75, maxZ: -2.5, minY: SUB_2_Y, maxY: SUB_1_Y + 1.1 },
   );
-  const u4SignTex = makeIndustrialSign(res, 256, 80, '#180808', '#ea580c', [
-    { text: '▼ DEEP SUMP SUB-2 (-8.4M)', color: '#fdba74', size: 17, y: 28 },
-    { text: 'GEOTHERMAL TURBINE HALL', color: '#fca5a5', size: 14, y: 58 },
-  ], sScale);
-  const u4Sign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.9, 0.62)), res.mat(new THREE.MeshBasicMaterial({ map: u4SignTex, side: THREE.DoubleSide })));
-  u4Sign.position.set(-5.2, SUB_1_Y + 2.35, -1.6);
-  u4Sign.rotation.y = Math.PI / 2;
-  sub2.add(u4Sign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(sub2, {
+      width: 256,
+      height: 80,
+      bg: '#180808',
+      border: '#ea580c',
+      accent: '#fca5a5',
+      style: 'industrial-hazard',
+      icon: 'hazard',
+      lines: [
+        { text: '▼ DEEP SUMP SUB-2 (-8.4M)', color: '#fdba74', size: 17, y: 28 },
+        { text: 'GEOTHERMAL TURBINE HALL', color: '#fca5a5', size: 14, y: 58 },
+      ],
+    }, { worldW: 1.9, worldH: 0.62, x: -5.2, y: SUB_1_Y + 2.35, z: -1.6, ry: Math.PI / 2, emissive: 1.25, flickerAmt: 0.24 });
+  } else {
+    const u4SignTex = makeIndustrialSign(res, 256, 80, '#180808', '#ea580c', [
+      { text: '▼ DEEP SUMP SUB-2 (-8.4M)', color: '#fdba74', size: 17, y: 28 },
+      { text: 'GEOTHERMAL TURBINE HALL', color: '#fca5a5', size: 14, y: 58 },
+    ], sScale);
+    const u4Sign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.9, 0.62)), res.mat(new THREE.MeshBasicMaterial({ map: u4SignTex, side: THREE.DoubleSide })));
+    u4Sign.position.set(-5.2, SUB_1_Y + 2.35, -1.6);
+    u4Sign.rotation.y = Math.PI / 2;
+    sub2.add(u4Sign);
+  }
 
   // Sub-Level 2 Cavernous Hall Floor, Ceiling & Airtight Perimeter Walls (X: -13.6..3.6, Z: -7.2..7.2)
   const sub2CeilY = SUB_1_Y - 0.32;
@@ -692,7 +751,11 @@ export async function buildUnderhiveAndCanopy(
     { x: -11.8, y: SUB_2_Y, z: -5.4, ry: 0.25 },
     { x: 1.4, y: SUB_2_Y, z: -5.2, ry: -Math.PI * 0.5 },
   ];
-  g.add(buildInstancedGltfGroup(assets.utilityCluster.scene, underUtilSpots, 'instanced-underhive-utilities'));
+  if (gltfCollector) {
+    gltfCollector.utilityCluster.push(...underUtilSpots);
+  } else {
+    g.add(buildInstancedGltfGroup(assets.utilityCluster.scene, underUtilSpots, 'instanced-underhive-utilities'));
+  }
   for (const us of underUtilSpots) {
     solids.boxes.push({
       minX: us.x - 0.9,
@@ -704,42 +767,60 @@ export async function buildUnderhiveAndCanopy(
     });
   }
 
-  const sumpLight = new THREE.PointLight('#ea580c', 18, 24, 1.35);
-  sumpLight.position.set(-2.5, SUB_2_Y + 3.1, 0);
-  const sumpTealLight = new THREE.PointLight('#0d9488', 14, 20, 1.4);
-  sumpTealLight.position.set(-9.5, SUB_2_Y + 3.0, 2.0);
-  sub2.add(sumpLight, sumpTealLight);
-
-  // Underground PointLights start OFF while player is up on the street (activated smoothly on descent!)
-  const sub1Lights = [subLight1, subLight2, subLight3];
-  const sub2Lights = [sumpLight, sumpTealLight];
-  for (const l of sub1Lights) l.visible = false;
-  for (const l of sub2Lights) l.visible = false;
-
   // =========================================================================
   // 5. BLOCK 32 POLYGON FRONTIER WARNING GANTRIES (X = ±24.5 ON E-W BOULEVARD)
   // =========================================================================
   const frontierMats: THREE.MeshBasicMaterial[] = [];
+  const sharedFrontierMat = signAtlas
+    ? signAtlas.createIsolatedMaterial({ transparent: true, opacity: 0.9, doubleSide: true })
+    : null;
+  const sharedFrontierRect = signAtlas
+    ? signAtlas.registerSign({
+        width: 512,
+        height: 96,
+        bg: '#050b14',
+        border: '#22d3ee',
+        accent: '#fda4af',
+        style: 'block32-warning',
+        icon: 'hazard',
+        lines: [
+          { text: '⬡ BLOCK 32 — SIMULATION POLYGON BOUNDARY ⬡', color: '#67e8f9', size: 19, y: 34 },
+          { text: 'WARNING: WALKING FURTHER DECONSTRUCTS MATTER -> RESET', color: '#fda4af', size: 14, y: 68 },
+        ],
+      })
+    : null;
+  if (sharedFrontierMat) frontierMats.push(sharedFrontierMat);
+
   for (const bx of [-24.5, 24.5]) {
     addBox(g, 0.35, 5.8, 0.35, bx, 2.9, -6.1, pbr.rustIron);
     addBox(g, 0.35, 5.8, 0.35, bx, 2.9, 6.1, pbr.rustIron);
     addBox(g, 0.32, 0.32, 12.6, bx, 5.75, 0, pbr.steel);
-    const fTex = makeIndustrialSign(res, 512, 96, '#050b14', '#22d3ee', [
-      { text: '⬡ BLOCK 32 — SIMULATION POLYGON BOUNDARY ⬡', color: '#67e8f9', size: 19, y: 34 },
-      { text: 'WARNING: WALKING FURTHER DECONSTRUCTS MATTER -> RESET', color: '#fda4af', size: 14, y: 68 },
-    ], sScale);
-    const fMat = res.mat(new THREE.MeshBasicMaterial({ map: fTex, transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
-    frontierMats.push(fMat);
-    const fBoard = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(10.8, 1.2)), fMat);
-    fBoard.position.set(bx, 6.5, 0);
-    fBoard.rotation.y = bx > 0 ? -Math.PI / 2 : Math.PI / 2;
-    g.add(fBoard);
+    if (signAtlas && sharedFrontierMat && sharedFrontierRect) {
+      const fBoard = new THREE.Mesh(signAtlas.createPlaneGeometry(sharedFrontierRect, 10.8, 1.2), sharedFrontierMat);
+      fBoard.position.set(bx, 6.5, 0);
+      fBoard.rotation.y = bx > 0 ? -Math.PI / 2 : Math.PI / 2;
+      g.add(fBoard);
+    } else {
+      const fTex = makeIndustrialSign(res, 512, 96, '#050b14', '#22d3ee', [
+        { text: '⬡ BLOCK 32 — SIMULATION POLYGON BOUNDARY ⬡', color: '#67e8f9', size: 19, y: 34 },
+        { text: 'WARNING: WALKING FURTHER DECONSTRUCTS MATTER -> RESET', color: '#fda4af', size: 14, y: 68 },
+      ], sScale);
+      const fMat = res.mat(new THREE.MeshBasicMaterial({ map: fTex, transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
+      frontierMats.push(fMat);
+      const fBoard = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(10.8, 1.2)), fMat);
+      fBoard.position.set(bx, 6.5, 0);
+      fBoard.rotation.y = bx > 0 ? -Math.PI / 2 : Math.PI / 2;
+      g.add(fBoard);
+    }
   }
 
-  // Batch all static Underhive tunnel walls, stair treads, hab-pods & crates by material (~250 draw calls -> ~12!)
+  // Batch all static Underhive tunnel walls, stair treads, hab-pods & crates + fold solid colors!
+  const underSkipMats = new Set<THREE.Material>([...subFlickerMats, ...frontierMats]);
+  if (signAtlas) underSkipMats.add(signAtlas.material);
   mergeStaticMeshesInGroup(g, res, {
     skipObjects: new Set<THREE.Object3D>([turbineRotor, valveWheel, cisternRipple]),
-    skipMaterials: new Set<THREE.Material>([...subFlickerMats, ...frontierMats]),
+    skipMaterials: underSkipMats,
+    foldSolidColors: true,
   });
 
   let valveSpin = 0;
@@ -758,11 +839,8 @@ export async function buildUnderhiveAndCanopy(
       turbineBoost = 5.0;
       return '⚙️ GEOTHERMAL VALVE VENTED — Pressurized steam roars up through the street grates and the giant cooling turbine spins to overdrive!';
     },
-    setLightingElevation(playerY: number) {
-      const inSub1 = playerY < -0.6 && playerY > -6.6;
-      const inSub2 = playerY <= -4.4;
-      for (const l of sub1Lights) l.visible = inSub1;
-      for (const l of sub2Lights) l.visible = inSub2;
+    setLightingElevation(_playerY: number) {
+      // Lighting elevation is smoothly handled by index.ts's unified 3-PointLight Zone Rig!
     },
     update(dt: number, elapsed: number) {
       // Spin Deep Sump geothermal turbine (boosted when pressure valve is vented!)

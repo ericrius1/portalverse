@@ -2,6 +2,31 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Sector 9 Rain Corner (`doug-cassette-station`) — Restored Full Complex City & 7F Cloud Nine with Sign Texture Atlases, GPU-Instanced Characters, Vertex-Color Batching & Zero-CPU Weather (2026-12-01)
+
+### Changed
+
+- **Restored the full complex Sector 9 Rain Corner & 7F Cloud Nine world (`index.ts`, `cassetteStation.test.ts`):**
+  - Brought back the complete Blade Runner × Neo-Tokyo × Asteroid B-612 city from `93f940b` — 7-story Static Spire culminating in **7F Cloud Nine Rooftop**, 12 walk-in shops, 360° 2F sky-bridges, 2 interconnected Underhive sub-levels (`-4.2 m` & `-8.4 m`), Necromunda overhead canopy, boardable Electro-Punk Trolley, Cyber-Taxis & Scooters, Asteroid B-612, Aviator's Biplane, Rose Shrines, Golden Fox Renard-B612, Lamplighter K-612, 14 hidden secrets, and Sims AI residents — and removed the unused minimalist Zen Sanctuary & Midnight Maze files/GLBs (`zen_*.glb`, `zenSanctuary.ts`, `midnightWorld.ts`, `midnightLayout.ts`, `arcadeGames.ts`, `lofiAudio.ts`).
+- **Single High-Craft Neon Signage Texture Atlas (`signAtlas.ts`, wired across `city.ts`, `cityDetails.ts`, `cityDistricts.ts`, `interiors.ts`, `skySpire.ts`, `underhiveAndCanopy.ts`):**
+  - Replaced ~100 separate procedural `CanvasTexture`s, materials, and sign meshes with one shelf-packed **`2048×2048`** (`1024×1024` mobile) procedural atlas (`SignAtlas`, painted asynchronously with `breathe()` yields) and a single shared TSL `MeshBasicNodeMaterial` (`fwidth()`-antialiased scanlines, deterministic per-sign neon buzz/flicker, rain-sheen sweep, and daylight tone adaptation).
+  - Upgraded signage visuals across 10 bespoke styles (`neon-marquee`, `kanban-vertical`, `vending`, `arcade-crt`, `art-poster`, `industrial-hazard`, `cloud-nine`, `menu-board`, `wayfinder`, `block32-warning`) and 18 vector icons while collapsing all static signs across all 6 modules into **1 GPU draw call and 1 texture**.
+- **GPU-Instanced Characters, Umbrellas, Bio-Parts & Dissolve Cages (`characterPool.ts`, `characters.ts`, `skySpire.ts`, `littlePrinceAndTraffic.ts`):**
+  - Replaced per-character cloned GLB limb meshes, cloned materials, and alpha-blended PBR bodies (~500+ draw calls and ~270 materials across ~30 NPCs, Sims residents, street walkers, commuters, scooter riders, Lamplighter, and Spire hosts) with `CharacterInstancePool` — rendering all articulated limbs, umbrellas, bio-hybrid ears/mohawks/tails, and Block 32 wireframe dissolve cages via **~18–22 opaque `InstancedMesh` draw calls**.
+  - Switched Cyber-Taxis, Cyber-Scooters, and Electro-Punk Trolley solid hulls from `transparent: true` to opaque PBR with lightweight wireframe dissolve swaps (eliminating heavy alpha-blended PBR overdraw).
+- **Vertex-Color GLB Compaction, Consolidated GLB Instancing & Static Solid-Color Folding (`perfBatch.ts`, `pbrMaterials.ts`, `city.ts`, `cityDistricts.ts`, `skySpire.ts`, `underhiveAndCanopy.ts`):**
+  - Added `{ foldVertexColors: true }` in `compactStaticGltfScene` to fold untextured matte/metallic/emissive GLB sub-materials into 2–3 vertex-color PBR/emissive meshes per GLB, and cached compacted GLB templates and decoded PBR textures at module level across mounts.
+  - Added `GltfInstanceCollector` so repeated Blender models (`neo_tokyo_tower`, `hive_tenement_block`, `underhive_pipe_gantry`, `cyber_utility_cluster`, `cyber_street_kiosk`) emit **1 consolidated `InstancedMesh` group per model** across the entire megacity instead of duplicate batches per sub-module.
+  - Added `{ foldSolidColors: true }` in `mergeStaticMeshesInGroup` to fold ~120 distinct untextured colored/emissive static materials into 3 vertex-color batches, and instanced all 20 outer Block 32 polygon-dissolve wireframe monoliths into 1 draw call.
+- **Zero-CPU GPU Weather, Single-Draw Sky Koi, Upgraded Wet Street & Unified 3-PointLight Zone Rig (`shaders.ts`, `index.ts`):**
+  - Replaced the per-frame JS raindrop loop and 25+ animated steam sphere meshes with 100% GPU-animated TSL `InstancedMesh` shaders (`createGpuRainMaterial`: 900 streaks desktop / 340 mobile at 0 ms CPU; `createGpuSteamMaterial`: 1 draw call) and consolidated all holographic sky koi into 1 `InstancedMesh` (`createInstancedHoloKoiMaterial`).
+  - Upgraded the wet-street TSL shader with anisotropic view-aligned neon reflections, iridescent puddle rims, pulsing trolley rails, and dual live vehicle headlight pools (`uVehiclePos` + `uTaxiPos`), and set Early-Z `renderOrder = 2` on the dual-magnitude star-bell static sky dome.
+  - Replaced 9 scattered `PointLight`s (street, Cloud Nine, Sub-1, Sub-2) with a **unified 3-PointLight Zone Rig** (2 on iPhone) that smoothly repositions and re-tints by player elevation with zero WebGPU shader recompiles.
+
+### Design & engineering decisions
+
+- **Keeping the ambitious world fast on 8 GB laptops without gutting its soul:** The previous `93f940b` build lagged on 8 GB unified-memory laptops primarily because ~100 separate sign `CanvasTexture`s + ~30 cloned multi-mesh characters (~500 draws, ~270 materials, ~200 alpha-blended PBR meshes) + 9 `PointLight`s + ~120 un-folded solid materials + duplicate GLB instancing overwhelmed both draw-call dispatch and VRAM. Moving signage into one high-craft texture atlas, instancing all articulated characters, folding solid/GLB materials via vertex colors, pooling 3 lights, and moving rain/steam animation to GPU TSL restores 100% of the complex Sector 9 & Cloud Nine experience while elevating visual craft and dramatically slashing draw calls, materials, VRAM, and CPU cost.
+
 ## Smoother boarding and standing aboard night-train (2026-11-30)
 
 ### Fixed

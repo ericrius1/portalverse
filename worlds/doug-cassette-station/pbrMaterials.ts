@@ -26,132 +26,141 @@ export interface CityPbrMaterialPack {
   mural: THREE.MeshStandardMaterial;
 }
 
-function loadTiledTexture(
-  loader: THREE.TextureLoader,
-  res: ResourceBag,
+// Module-level texture cache: share decoded GPU PBR textures across mounts (preview + active + re-entry)
+// so we never duplicate 12 PNG allocations in unified memory on 8 GB MacBooks or iPhones!
+const sharedTexCache = new Map<string, THREE.Texture>();
+let sharedLoader: THREE.TextureLoader | null = null;
+
+function getSharedTiledTexture(
   url: string,
   repeatX: number,
   repeatY: number,
   srgb: boolean,
   anisotropy: number,
+  wrap = true,
 ): THREE.Texture {
-  const tex = loader.load(url);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(repeatX, repeatY);
+  const key = `${url}|${repeatX}|${repeatY}|${srgb ? 1 : 0}|${wrap ? 1 : 0}`;
+  const cached = sharedTexCache.get(key);
+  if (cached) {
+    if (anisotropy > cached.anisotropy) cached.anisotropy = anisotropy;
+    return cached;
+  }
+  if (!sharedLoader) sharedLoader = new THREE.TextureLoader();
+  const tex = sharedLoader.load(url);
+  if (wrap) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  }
   tex.anisotropy = anisotropy;
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
-  return res.tex(tex);
+  sharedTexCache.set(key, tex);
+  return tex;
 }
 
 /**
  * Loads the offline-baked seamless PBR texture sets (Albedo + Tangent-Space Normal + Roughness)
- * generated via NumPy/SciPy/Pillow (`tools/build_pbr_textures.py`) and returns shared,
- * instance-isolated MeshStandardMaterials tuned for gritty rain-soaked Blade Runner × Necromunda
- * brutalism: damp concrete, oil-stained bunker grime, tarnished steel, corroded rust-iron girders,
- * charred cedar planks, moody tenement facades, and the Asteroid B-612 street mural.
+ * generated via NumPy/SciPy/Pillow (`tools/build_pbr_textures.py`), sharing decoded textures at
+ * module level across mounts and returning per-mount MeshStandardMaterials tuned for gritty
+ * rain-soaked Blade Runner × Necromunda brutalism!
  */
 export function createCityPbrMaterials(
   res: ResourceBag,
   perf: IPhonePerformanceProfile = DESKTOP_ROOM_PROFILE,
 ): CityPbrMaterialPack {
-  const loader = new THREE.TextureLoader();
   const aniso = perf.isIPhone ? 1 : 2;
 
-  const concreteMap = loadTiledTexture(loader, res, concreteAlbedoUrl, 2.5, 2.5, true, aniso);
-  const concreteNormal = loadTiledTexture(loader, res, concreteNormalUrl, 2.5, 2.5, false, aniso);
-  const concreteRough = loadTiledTexture(loader, res, concreteRoughnessUrl, 2.5, 2.5, false, aniso);
+  const concreteMap = getSharedTiledTexture(concreteAlbedoUrl, 2.5, 2.5, true, aniso);
+  const concreteNormal = getSharedTiledTexture(concreteNormalUrl, 2.5, 2.5, false, aniso);
+  const concreteRough = getSharedTiledTexture(concreteRoughnessUrl, 2.5, 2.5, false, aniso);
 
-  const steelMap = loadTiledTexture(loader, res, steelAlbedoUrl, 2, 2, true, aniso);
-  const steelNormal = loadTiledTexture(loader, res, steelNormalUrl, 2, 2, false, aniso);
-  const steelRough = loadTiledTexture(loader, res, steelRoughnessUrl, 2, 2, false, aniso);
+  const steelMap = getSharedTiledTexture(steelAlbedoUrl, 2, 2, true, aniso);
+  const steelNormal = getSharedTiledTexture(steelNormalUrl, 2, 2, false, aniso);
+  const steelRough = getSharedTiledTexture(steelRoughnessUrl, 2, 2, false, aniso);
 
-  const woodMap = loadTiledTexture(loader, res, woodAlbedoUrl, 2.5, 2.5, true, aniso);
-  const woodNormal = loadTiledTexture(loader, res, woodNormalUrl, 2.5, 2.5, false, aniso);
-  const woodRough = loadTiledTexture(loader, res, woodRoughnessUrl, 2.5, 2.5, false, aniso);
+  const woodMap = getSharedTiledTexture(woodAlbedoUrl, 2.5, 2.5, true, aniso);
+  const woodNormal = getSharedTiledTexture(woodNormalUrl, 2.5, 2.5, false, aniso);
+  const woodRough = getSharedTiledTexture(woodRoughnessUrl, 2.5, 2.5, false, aniso);
 
-  const facadeMap = loadTiledTexture(loader, res, facadeAlbedoUrl, 1, 3, true, aniso);
-  const facadeEmissive = loadTiledTexture(loader, res, facadeEmissiveUrl, 1, 3, true, aniso);
+  const facadeMap = getSharedTiledTexture(facadeAlbedoUrl, 1, 3, true, aniso);
+  const facadeEmissive = getSharedTiledTexture(facadeEmissiveUrl, 1, 3, true, aniso);
 
-  const muralTex = loader.load(princeMuralUrl);
-  muralTex.colorSpace = THREE.SRGBColorSpace;
-  muralTex.anisotropy = aniso;
-  res.tex(muralTex);
+  const muralTex = getSharedTiledTexture(princeMuralUrl, 1, 1, true, aniso, false);
 
   const concrete = res.mat(new THREE.MeshStandardMaterial({
-    color: '#636c7a',
+    color: '#677180',
     map: concreteMap,
     normalMap: concreteNormal,
-    normalScale: new THREE.Vector2(1.05, 1.05),
+    normalScale: new THREE.Vector2(1.1, 1.1),
     roughnessMap: concreteRough,
-    roughness: 0.78,
+    roughness: 0.74,
     metalness: 0.16,
-    envMapIntensity: 1.4,
+    envMapIntensity: 1.5,
   }));
 
   const grimeConcrete = res.mat(new THREE.MeshStandardMaterial({
-    color: '#39404a',
+    color: '#3c4450',
     map: concreteMap,
     normalMap: concreteNormal,
-    normalScale: new THREE.Vector2(1.2, 1.2),
+    normalScale: new THREE.Vector2(1.25, 1.25),
     roughnessMap: concreteRough,
-    roughness: 0.72,
+    roughness: 0.68,
     metalness: 0.18,
-    envMapIntensity: 1.2,
+    envMapIntensity: 1.25,
   }));
 
   const steel = res.mat(new THREE.MeshStandardMaterial({
-    color: '#525c6b',
+    color: '#586475',
     map: steelMap,
     normalMap: steelNormal,
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(1.0, 1.0),
     roughnessMap: steelRough,
-    roughness: 0.68,
-    metalness: 0.86,
-    envMapIntensity: 1.55,
+    roughness: 0.62,
+    metalness: 0.88,
+    envMapIntensity: 1.65,
   }));
 
   const rustIron = res.mat(new THREE.MeshStandardMaterial({
-    color: '#6b4230',
+    color: '#734733',
     map: steelMap,
     normalMap: steelNormal,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(1.18, 1.18),
     roughnessMap: steelRough,
-    roughness: 0.86,
-    metalness: 0.62,
-    envMapIntensity: 1.1,
+    roughness: 0.84,
+    metalness: 0.64,
+    envMapIntensity: 1.15,
   }));
 
   const wood = res.mat(new THREE.MeshStandardMaterial({
-    color: '#7a5d48',
+    color: '#82634c',
     map: woodMap,
     normalMap: woodNormal,
-    normalScale: new THREE.Vector2(0.88, 0.88),
+    normalScale: new THREE.Vector2(0.92, 0.92),
     roughnessMap: woodRough,
-    roughness: 0.82,
+    roughness: 0.78,
     metalness: 0.08,
-    envMapIntensity: 1.05,
+    envMapIntensity: 1.12,
   }));
 
   const facade = res.mat(new THREE.MeshStandardMaterial({
-    color: '#6e7b8e',
+    color: '#738196',
     map: facadeMap,
-    emissive: '#e8d8c4',
+    emissive: '#f0dec4',
     emissiveMap: facadeEmissive,
-    emissiveIntensity: 0.92,
-    roughness: 0.46,
-    metalness: 0.34,
-    envMapIntensity: 1.35,
+    emissiveIntensity: 1.05,
+    roughness: 0.42,
+    metalness: 0.36,
+    envMapIntensity: 1.45,
   }));
 
   const mural = res.mat(new THREE.MeshStandardMaterial({
     map: muralTex,
     emissive: '#f5b963',
     emissiveMap: muralTex,
-    emissiveIntensity: 0.36,
-    roughness: 0.68,
+    emissiveIntensity: 0.42,
+    roughness: 0.66,
     metalness: 0.08,
-    envMapIntensity: 0.95,
+    envMapIntensity: 1.0,
   }));
 
   return { concrete, grimeConcrete, steel, rustIron, wood, facade, mural };

@@ -21,6 +21,7 @@ import { createVolumetricConeTex, type BlenderAssetPack, type ResourceBag } from
 import type { CityPbrMaterialPack } from './pbrMaterials';
 import type { IPhonePerformanceProfile } from './iphoneMode';
 import { buildCharacterModel, type TalkableNpc } from './characters';
+import type { CharacterInstancePool } from './characterPool';
 
 // ---------------------------------------------------------------------------
 // Pure, testable simulation helpers for Cyber-Taxi traffic & Little Prince Fox taming
@@ -114,6 +115,7 @@ export async function buildLittlePrinceAndTraffic(
   pbr: CityPbrMaterialPack,
   solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] },
   perf: IPhonePerformanceProfile,
+  pool?: CharacterInstancePool,
 ): Promise<LittlePrinceAndTrafficHandle> {
   const rand = seededRandom(6122049);
   const npcs: TalkableNpc[] = [];
@@ -157,6 +159,9 @@ export async function buildLittlePrinceAndTraffic(
     ...(perf.isIPhone ? [] : [{ startX: 12.0, z: SCOOTER_LANE_EAST_Z + 0.55, dir: 1 as const, speed: 5.4, paint: '#31122a', accent: '#f472b6' }]),
   ];
 
+  const sharedTaxiWireGeo = res.geo(new THREE.BoxGeometry(3.8, 1.05, 1.72, 2, 1, 2));
+  const sharedTaxiBeamGeo = res.geo(new THREE.ConeGeometry(0.62, 4.2, 10, 1, true).rotateZ(Math.PI / 2));
+
   for (const spec of taxiSpecs) {
     const g = new THREE.Group();
     const solidRoot = assets.taxiSpinner.scene.clone(true);
@@ -164,23 +169,32 @@ export async function buildLittlePrinceAndTraffic(
     const solidMats: THREE.Material[] = [];
     const paintCol = new THREE.Color(spec.paint);
     const accCol = new THREE.Color(spec.accent);
+    const matCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
 
     solidRoot.traverse(child => {
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
       const src = mesh.material as THREE.MeshStandardMaterial;
-      const mat = src.clone();
-      mat.transparent = true;
-      mat.envMapIntensity = 1.75;
-      if (src.name === 'SpinnerBody') mat.color.copy(paintCol);
-      else if (src.name === 'SpinnerAccent') {
-        mat.color.copy(accCol);
-        mat.emissive.copy(accCol);
-        mat.emissiveIntensity = 2.6;
+      const isTinted = src.name === 'SpinnerBody' || src.name === 'SpinnerAccent';
+      if (!isTinted) {
+        if ('envMapIntensity' in src) src.envMapIntensity = 1.7;
+        return;
       }
-      res.mat(mat);
+      let mat = matCache.get(src);
+      if (!mat) {
+        mat = src.clone();
+        mat.envMapIntensity = 1.75;
+        if (src.name === 'SpinnerBody') mat.color.copy(paintCol);
+        else if (src.name === 'SpinnerAccent') {
+          mat.color.copy(accCol);
+          mat.emissive.copy(accCol);
+          mat.emissiveIntensity = 2.6;
+        }
+        res.mat(mat);
+        matCache.set(src, mat);
+        solidMats.push(mat);
+      }
       mesh.material = mat;
-      solidMats.push(mat);
     });
     g.add(solidRoot);
 
@@ -193,7 +207,7 @@ export async function buildLittlePrinceAndTraffic(
       depthWrite: false,
     }));
     const wireRoot = new THREE.Group();
-    const wireCage = new THREE.Mesh(res.geo(new THREE.BoxGeometry(3.8, 1.05, 1.72, 2, 1, 2)), wireMat);
+    const wireCage = new THREE.Mesh(sharedTaxiWireGeo, wireMat);
     wireCage.position.set(0, 0.68, 0);
     wireRoot.add(wireCage);
     wireRoot.visible = false;
@@ -210,7 +224,7 @@ export async function buildLittlePrinceAndTraffic(
       side: THREE.DoubleSide,
     }));
     for (const lz of [-0.46, 0.46]) {
-      const cone = new THREE.Mesh(res.geo(new THREE.ConeGeometry(0.62, 4.2, 10, 1, true).rotateZ(Math.PI / 2)), beamMat);
+      const cone = new THREE.Mesh(sharedTaxiBeamGeo, beamMat);
       cone.position.set(3.85, 0.46, lz);
       g.add(cone);
     }
@@ -508,7 +522,7 @@ export async function buildLittlePrinceAndTraffic(
     pants: '#0f172a',
     hair: '#fde68a',
     wireColor: '#fbbf24',
-  }, false);
+  }, false, pool);
   // Golden Streetlamp Igniter Staff held in right hand!
   const staff = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.022, 0.022, 2.35, 8)), pbr.steel);
   staff.position.set(0.02, -0.35, 0.14);
@@ -660,9 +674,8 @@ export async function buildLittlePrinceAndTraffic(
         tv.group.position.y = 0.04 + Math.sin(elapsed * 7.0 + tv.sim.z) * 0.012;
         const f = computeDissolveFactors(tv.sim.x);
         tv.group.visible = f.visible;
-        tv.solidRoot.visible = f.solidOpacity > 0.02;
-        for (const m of tv.solidMats) m.opacity = f.solidOpacity;
-        tv.wireRoot.visible = f.wireOpacity > 0.02;
+        tv.solidRoot.visible = f.solidOpacity > 0.3;
+        tv.wireRoot.visible = f.wireOpacity > 0.04;
         tv.wireMat.opacity = f.wireOpacity;
         tv.beamMat.opacity = f.solidOpacity * (0.24 - cycle.daylight * 0.12);
       }

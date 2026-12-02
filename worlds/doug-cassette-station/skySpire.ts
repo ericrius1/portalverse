@@ -17,12 +17,20 @@ import type { BlenderAssetPack, ResourceBag } from './city';
 import type { CityPbrMaterialPack } from './pbrMaterials';
 import type { IPhonePerformanceProfile } from './iphoneMode';
 import { buildCharacterModel, type CharacterPalette, type CharacterRig, type TalkableNpc } from './characters';
+import type { CharacterInstancePool } from './characterPool';
 import { createOrganicTailGeo } from './models';
-import { buildInstancedGltfGroup, mergeStaticMeshesInGroup, type InstanceTransform } from './perfBatch';
+import {
+  buildInstancedGltfGroup,
+  mergeStaticMeshesInGroup,
+  type GltfInstanceCollector,
+  type InstanceTransform,
+} from './perfBatch';
+import type { SignAtlasHandle } from './signAtlas';
 
 export interface SkySpireHandle {
   npcs: TalkableNpc[];
   roofLights: THREE.PointLight[];
+  getChillGlow: () => number;
   triggerCasinoSpin: () => string;
   triggerRooftopChill: () => void;
   update: (dt: number, elapsed: number, playerY?: number) => void;
@@ -78,6 +86,9 @@ export async function buildOuterCityAndStaticSpire(
   solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] },
   perf: IPhonePerformanceProfile,
   pbr?: CityPbrMaterialPack,
+  signAtlas?: SignAtlasHandle,
+  gltfCollector?: GltfInstanceCollector,
+  pool?: CharacterInstancePool,
 ): Promise<SkySpireHandle> {
   const rand = seededRandom(204999);
   const sScale = perf.signScale;
@@ -231,25 +242,33 @@ export async function buildOuterCityAndStaticSpire(
       extraShopsGroup.add(chassis);
     }
 
-    // Glowing Street Signboard above doorway
-    const signTex = makeBiomeSign(res, 256, 96, '#0b1020', sh.c1, [
-      { text: sh.title, color: sh.c1, size: 22, y: 34 },
-      { text: sh.sub, color: sh.c2, size: 15, y: 68 },
-    ], sScale);
-    const signMesh = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.2, 1.4)), res.mat(new THREE.MeshBasicMaterial({ map: signTex })));
-    if (sh.face === 'E') {
-      signMesh.position.set(sh.x + hw + 0.08, sy + 4.2, sh.z);
-      signMesh.rotation.y = Math.PI / 2;
-    } else if (sh.face === 'W') {
-      signMesh.position.set(sh.x - hw - 0.08, sy + 4.2, sh.z);
-      signMesh.rotation.y = -Math.PI / 2;
-    } else if (sh.face === 'S') {
-      signMesh.position.set(sh.x, sy + 4.2, sh.z + hd + 0.08);
+    // Glowing Street Signboard above doorway (packed into SignAtlas!)
+    const sxSign = sh.face === 'E' ? sh.x + hw + 0.08 : sh.face === 'W' ? sh.x - hw - 0.08 : sh.x;
+    const szSign = sh.face === 'S' ? sh.z + hd + 0.08 : sh.face === 'N' ? sh.z - hd - 0.08 : sh.z;
+    const syRot = sh.face === 'E' ? Math.PI / 2 : sh.face === 'W' ? -Math.PI / 2 : sh.face === 'N' ? Math.PI : 0;
+    if (signAtlas) {
+      signAtlas.addSignMesh(extraShopsGroup, {
+        width: 256,
+        height: 96,
+        bg: '#0b1020',
+        border: sh.c1,
+        accent: sh.c2,
+        style: 'neon-marquee',
+        lines: [
+          { text: sh.title, color: sh.c1, size: 22, y: 34 },
+          { text: sh.sub, color: sh.c2, size: 15, y: 68 },
+        ],
+      }, { worldW: 4.2, worldH: 1.4, x: sxSign, y: sy + 4.2, z: szSign, ry: syRot, emissive: 1.25, flickerAmt: 0.22 });
     } else {
-      signMesh.position.set(sh.x, sy + 4.2, sh.z - hd - 0.08);
-      signMesh.rotation.y = Math.PI;
+      const signTex = makeBiomeSign(res, 256, 96, '#0b1020', sh.c1, [
+        { text: sh.title, color: sh.c1, size: 22, y: 34 },
+        { text: sh.sub, color: sh.c2, size: 15, y: 68 },
+      ], sScale);
+      const signMesh = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.2, 1.4)), res.mat(new THREE.MeshBasicMaterial({ map: signTex })));
+      signMesh.position.set(sxSign, sy + 4.2, szSign);
+      signMesh.rotation.y = syRot;
+      extraShopsGroup.add(signMesh);
     }
-    extraShopsGroup.add(signMesh);
 
     // Solid perimeter walls with open doorway on Ground Floor + solid upper-story block!
     addRoomWallColliders(solids.boxes, {
@@ -271,7 +290,10 @@ export async function buildOuterCityAndStaticSpire(
       maxY: sy + sh.h,
     });
   }
-  mergeStaticMeshesInGroup(extraShopsGroup, res);
+  mergeStaticMeshesInGroup(extraShopsGroup, res, {
+    skipMaterials: signAtlas ? new Set<THREE.Material>([signAtlas.material]) : undefined,
+    foldSolidColors: true,
+  });
 
   // 2. Outer Polygon-Fading Skyline filling the entire zone perimeter!
   // Solid buildings fade progressively into translucent glowing cyan/magenta wireframe polygons at the edges!
@@ -305,6 +327,20 @@ export async function buildOuterCityAndStaticSpire(
   const outerTenementTransforms: InstanceTransform[] = [];
   const outerTowerTransforms: InstanceTransform[] = [];
   const sharedWireBoxGeo = res.geo(new THREE.BoxGeometry(1, 1, 1, 2, 4, 2));
+  // Render ALL 20 outer polygon-dissolve wireframe monoliths in 1 SINGLE InstancedMesh draw call!
+  const sharedOuterWireMat = res.mat(new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    wireframe: true,
+    transparent: true,
+    opacity: 0.44,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  }));
+  const outerWireInst = new THREE.InstancedMesh(sharedWireBoxGeo, sharedOuterWireMat, outerCount);
+  outerWireInst.frustumCulled = false;
+  outerWireInst.matrixAutoUpdate = false;
+  const outerDummy = new THREE.Object3D();
+  const outerColorTmp = new THREE.Color();
 
   for (let i = 0; i < outerCount; i++) {
     const ob = outerBuildings[i];
@@ -312,7 +348,7 @@ export async function buildOuterCityAndStaticSpire(
     // Smooth polygon-dissolve transition from solid Blender megastructures -> ghostly wireframe polygons at Block 32!
     const fadeT = Math.max(0, Math.min(1, (dist - 24) / 20));
     const solidOp = Math.max(0, 1 - fadeT * 1.1);
-    const wireOp = Math.min(0.75, 0.14 + fadeT * 0.65);
+    const wireIntensity = Math.min(1.0, 0.35 + fadeT * 0.85);
 
     if (solidOp > 0.12) {
       if (ob.h >= 24) {
@@ -338,20 +374,13 @@ export async function buildOuterCityAndStaticSpire(
       }
     }
 
-    const wMat = res.mat(new THREE.MeshBasicMaterial({
-      color: ob.wireCol,
-      wireframe: true,
-      transparent: true,
-      opacity: wireOp,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }));
-    const wireMesh = new THREE.Mesh(sharedWireBoxGeo, wMat);
-    wireMesh.position.set(ob.x, ob.h * 0.5, ob.z);
-    wireMesh.scale.set(ob.w * 1.03, ob.h * 1.03, ob.d * 1.03);
-    wireMesh.matrixAutoUpdate = false;
-    wireMesh.updateMatrix();
-    root.add(wireMesh);
+    outerDummy.position.set(ob.x, ob.h * 0.5, ob.z);
+    outerDummy.rotation.set(0, 0, 0);
+    outerDummy.scale.set(ob.w * 1.03, ob.h * 1.03, ob.d * 1.03);
+    outerDummy.updateMatrix();
+    outerWireInst.setMatrixAt(i, outerDummy.matrix);
+    outerColorTmp.set(ob.wireCol).multiplyScalar(wireIntensity);
+    outerWireInst.setColorAt(i, outerColorTmp);
 
     if (dist < 35) {
       solids.boxes.push({
@@ -364,8 +393,18 @@ export async function buildOuterCityAndStaticSpire(
       });
     }
   }
-  root.add(buildInstancedGltfGroup(assets.hiveTenement.scene, outerTenementTransforms, 'outer-dissolve-tenements'));
-  root.add(buildInstancedGltfGroup(assets.tower.scene, outerTowerTransforms, 'outer-dissolve-ziggurats'));
+  outerWireInst.instanceMatrix.needsUpdate = true;
+  if (outerWireInst.instanceColor) outerWireInst.instanceColor.needsUpdate = true;
+  outerWireInst.updateMatrix();
+  root.add(outerWireInst);
+
+  if (gltfCollector) {
+    gltfCollector.hiveTenement.push(...outerTenementTransforms);
+    gltfCollector.tower.push(...outerTowerTransforms);
+  } else {
+    root.add(buildInstancedGltfGroup(assets.hiveTenement.scene, outerTenementTransforms, 'outer-dissolve-tenements'));
+    root.add(buildInstancedGltfGroup(assets.tower.scene, outerTowerTransforms, 'outer-dissolve-ziggurats'));
+  }
   await breathe();
 
   // =========================================================================
@@ -414,7 +453,7 @@ export async function buildOuterCityAndStaticSpire(
     routine: string;
     lines: string[];
   }) => {
-    const rig = buildCharacterModel(res, assets, tails, spec.palette, false);
+    const rig = buildCharacterModel(res, assets, tails, spec.palette, false, pool);
     rig.umbrella.visible = false;
     rig.group.position.set(spec.x, spec.y, spec.z);
     rig.group.rotation.y = spec.yaw;
@@ -518,18 +557,33 @@ export async function buildOuterCityAndStaticSpire(
     }
 
     // Glowing Wayfinding Sign right at the foot of each flight!
-    const wTex = makeBiomeSign(res, 256, 84, '#090e1c', st.col, [
-      { text: st.label, color: st.col, size: 20, y: 30 },
-      { text: st.sub, color: '#e2e8f0', size: 15, y: 60 },
-    ], sScale);
-    const wSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.7, 0.58)), res.mat(new THREE.MeshBasicMaterial({ map: wTex, side: THREE.DoubleSide })));
-    wSign.position.set(
-      r.axis === 'x' ? r.startCoord : rcx,
-      r.startY + 2.35,
-      r.axis === 'z' ? r.startCoord : rcz,
-    );
-    if (r.axis === 'z') wSign.rotation.y = Math.PI / 2;
-    spire.add(wSign);
+    const wxSign = r.axis === 'x' ? r.startCoord : rcx;
+    const wySign = r.startY + 2.35;
+    const wzSign = r.axis === 'z' ? r.startCoord : rcz;
+    if (signAtlas) {
+      signAtlas.addSignMesh(spire, {
+        width: 256,
+        height: 84,
+        bg: '#090e1c',
+        border: st.col,
+        accent: st.col,
+        style: idx === 5 ? 'cloud-nine' : 'wayfinder',
+        icon: idx === 5 ? 'moon-cloud' : 'none',
+        lines: [
+          { text: st.label, color: st.col, size: 20, y: 30 },
+          { text: st.sub, color: '#e2e8f0', size: 15, y: 60 },
+        ],
+      }, { worldW: 1.7, worldH: 0.58, x: wxSign, y: wySign, z: wzSign, ry: r.axis === 'z' ? Math.PI / 2 : 0, emissive: 1.25, flickerAmt: 0.1 });
+    } else {
+      const wTex = makeBiomeSign(res, 256, 84, '#090e1c', st.col, [
+        { text: st.label, color: st.col, size: 20, y: 30 },
+        { text: st.sub, color: '#e2e8f0', size: 15, y: 60 },
+      ], sScale);
+      const wSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.7, 0.58)), res.mat(new THREE.MeshBasicMaterial({ map: wTex, side: THREE.DoubleSide })));
+      wSign.position.set(wxSign, wySign, wzSign);
+      if (r.axis === 'z') wSign.rotation.y = Math.PI / 2;
+      spire.add(wSign);
+    }
   }
 
   // =========================================================================
@@ -557,14 +611,30 @@ export async function buildOuterCityAndStaticSpire(
   });
 
   // Giant Blazing Casino Entrance Marquee facing the South Entrance & Pedestrian Avenue!
-  const casinoMarqueeTex = makeBiomeSign(res, 512, 160, '#2a0512', '#f59e0b', [
-    { text: '★ LUCKY STATIC CASINO ★', color: '#fde047', size: 34, y: 54 },
-    { text: 'WALK IN • STAIRS TO 7F SKY ROOFTOP ▲', color: '#fb7185', size: 22, y: 112 },
-  ], sScale);
-  const casinoMarquee = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(6.8, 2.0)), res.mat(new THREE.MeshBasicMaterial({ map: casinoMarqueeTex })));
-  casinoMarquee.position.set(SPIRE_MIN_X - 0.25, y1 + 4.9, cz);
-  casinoMarquee.rotation.y = -Math.PI / 2;
-  spire.add(casinoMarquee);
+  if (signAtlas) {
+    signAtlas.addSignMesh(spire, {
+      width: 512,
+      height: 160,
+      bg: '#2a0512',
+      border: '#f59e0b',
+      accent: '#fb7185',
+      style: 'neon-marquee',
+      icon: 'casino',
+      lines: [
+        { text: '★ LUCKY STATIC CASINO ★', color: '#fde047', size: 32, y: 54 },
+        { text: 'WALK IN • STAIRS TO 7F CLOUD NINE ▲', color: '#fb7185', size: 21, y: 112 },
+      ],
+    }, { worldW: 6.8, worldH: 2.0, x: SPIRE_MIN_X - 0.25, y: y1 + 4.9, z: cz, ry: -Math.PI / 2, emissive: 1.4, flickerAmt: 0.16 });
+  } else {
+    const casinoMarqueeTex = makeBiomeSign(res, 512, 160, '#2a0512', '#f59e0b', [
+      { text: '★ LUCKY STATIC CASINO ★', color: '#fde047', size: 34, y: 54 },
+      { text: 'WALK IN • STAIRS TO 7F SKY ROOFTOP ▲', color: '#fb7185', size: 22, y: 112 },
+    ], sScale);
+    const casinoMarquee = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(6.8, 2.0)), res.mat(new THREE.MeshBasicMaterial({ map: casinoMarqueeTex })));
+    casinoMarquee.position.set(SPIRE_MIN_X - 0.25, y1 + 4.9, cz);
+    casinoMarquee.rotation.y = -Math.PI / 2;
+    spire.add(casinoMarquee);
+  }
 
   // Spinning Neon Jackpot Wheel inside Casino + Glowing Chandelier
   const jackpotWheel = new THREE.Group();
@@ -1116,13 +1186,12 @@ export async function buildOuterCityAndStaticSpire(
   spire.add(crownMast, crownHalo, crownTip);
 
   // Crackling Rooftop Fire-Pit Centerpiece + 4 Plush Low Daybeds / Cushions
+  // (Fire-pit PointLight is powered by the unified 3-PointLight Zone Rig in index.ts!)
   const firePitRing = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(1.05, 1.18, 0.48, 16)), concreteMat);
   firePitRing.position.set(cx, y7 + 0.24, cz - 0.6);
   const fireCore = new THREE.Mesh(res.geo(new THREE.DodecahedronGeometry(0.52, 0)), goldGlow);
   fireCore.position.set(cx, y7 + 0.56, cz - 0.6);
-  const fireLight = new THREE.PointLight('#ffaa55', 16, 18, 1.4);
-  fireLight.position.set(cx, y7 + 1.6, cz - 0.6);
-  spire.add(firePitRing, fireCore, fireLight);
+  spire.add(firePitRing, fireCore);
   solids.cylinders.push({ x: cx, z: cz - 0.6, radius: 1.15, minY: y7, maxY: y7 + 0.9 });
 
   const cushionColors = ['#be185d', '#0f766e', '#4338ca', '#b45309'];
@@ -1146,14 +1215,30 @@ export async function buildOuterCityAndStaticSpire(
   spire.add(onsenWater);
   solids.boxes.push({ minX: 13.0, maxX: 16.2, minZ: 17.3, maxZ: 20.3, minY: y7, maxY: y7 + 1.0 });
 
-  // Glowing Neon Rooftop Banner: CLOUD NINE • STAY AWHILE
-  const chillSignTex = makeBiomeSign(res, 512, 128, '#120a1c', '#fde047', [
-    { text: '☁️  CLOUD NINE ROOFTOP  ☁️', color: '#fde047', size: 32, y: 44 },
-    { text: 'FIRE-PIT • ONSEN • [T]/TAP: CHILL VIBE', color: '#5eead4', size: 20, y: 92 },
-  ], sScale);
-  const chillSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(5.6, 1.4)), res.mat(new THREE.MeshBasicMaterial({ map: chillSignTex, side: THREE.DoubleSide })));
-  chillSign.position.set(cx, y7 + 3.9, 17.6);
-  spire.add(chillSign);
+  // Glowing Neon Rooftop Banner: CLOUD NINE • STAY AWHILE (signature Cloud Nine celestial marquee!)
+  if (signAtlas) {
+    signAtlas.addSignMesh(spire, {
+      width: 512,
+      height: 128,
+      bg: '#120a1c',
+      border: '#fde047',
+      accent: '#5eead4',
+      style: 'cloud-nine',
+      icon: 'moon-cloud',
+      lines: [
+        { text: '☁️  CLOUD NINE ROOFTOP  ☁️', color: '#fde047', size: 30, y: 44 },
+        { text: 'FIRE-PIT • ONSEN • [T]/TAP: CHILL VIBE', color: '#5eead4', size: 19, y: 92 },
+      ],
+    }, { worldW: 5.6, worldH: 1.4, x: cx, y: y7 + 3.9, z: 17.6, emissive: 1.4, flickerAmt: 0.06 });
+  } else {
+    const chillSignTex = makeBiomeSign(res, 512, 128, '#120a1c', '#fde047', [
+      { text: '☁️  CLOUD NINE ROOFTOP  ☁️', color: '#fde047', size: 32, y: 44 },
+      { text: 'FIRE-PIT • ONSEN • [T]/TAP: CHILL VIBE', color: '#5eead4', size: 20, y: 92 },
+    ], sScale);
+    const chillSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(5.6, 1.4)), res.mat(new THREE.MeshBasicMaterial({ map: chillSignTex, side: THREE.DoubleSide })));
+    chillSign.position.set(cx, y7 + 3.9, 17.6);
+    spire.add(chillSign);
+  }
 
   // Sleepy Shiba-Hybrid Dog "Yuzu" curled up beside the fire-pit wagging its tail!
   const dogGroup = new THREE.Group();
@@ -1258,17 +1343,22 @@ export async function buildOuterCityAndStaticSpire(
     ...spireSims.map(s => s.rig.group),
     ...spireSims.map(s => s.plumbob),
   ]);
-  mergeStaticMeshesInGroup(spire, res, { skipObjects: animatedSpireObjs });
+  mergeStaticMeshesInGroup(spire, res, {
+    skipObjects: animatedSpireObjs,
+    skipMaterials: signAtlas ? new Set<THREE.Material>([signAtlas.material]) : undefined,
+    foldSolidColors: true,
+  });
 
   let casinoBoost = 0;
   let chillGlow = 0;
   const dummy = new THREE.Object3D();
-  // Keep 7F Cloud Nine campfire PointLight disabled while player is down on the street/Underhive
-  fireLight.visible = false;
 
   return {
     npcs,
-    roofLights: [fireLight],
+    roofLights: [],
+    getChillGlow() {
+      return chillGlow;
+    },
     triggerCasinoSpin() {
       casinoBoost = 4.5;
       const outcomes = [
@@ -1338,7 +1428,6 @@ export async function buildOuterCityAndStaticSpire(
 
       // 7F Cloud Nine Fire-Pit, Sleepy Dog Yuzu & Crown Halo
       fireCore.scale.setScalar(0.92 + Math.sin(elapsed * 7.5) * 0.12 + chillGlow * 0.06);
-      fireLight.intensity = 15 + Math.sin(elapsed * 8.0) * 2.5 + chillGlow * 2.5;
       dTail.rotation.y = Math.sin(elapsed * 3.8) * 0.42;
       crownHalo.rotation.z = elapsed * 0.6;
 

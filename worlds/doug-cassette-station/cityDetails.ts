@@ -13,6 +13,7 @@ import type { BlenderAssetPack, ResourceBag } from './city';
 import type { CityPbrMaterialPack } from './pbrMaterials';
 import type { IPhonePerformanceProfile } from './iphoneMode';
 import { mergeStaticMeshesInGroup } from './perfBatch';
+import type { SignAtlasHandle, SignIcon } from './signAtlas';
 
 export interface CityDetailsHandle {
   triggerDrawWellWater: () => string;
@@ -78,6 +79,7 @@ export async function buildCityDetailsAndVignettes(
   pbr: CityPbrMaterialPack,
   solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] },
   perf: IPhonePerformanceProfile,
+  signAtlas?: SignAtlasHandle,
 ): Promise<CityDetailsHandle> {
   const rand = seededRandom(909612);
   const sScale = perf.signScale;
@@ -119,13 +121,29 @@ export async function buildCityDetailsAndVignettes(
   }
   addBox(g, 10.8, 0.26, 0.34, 0, 5.35, 28.8, pbr.steel);
   addBox(g, 10.8, 0.08, 0.38, 0, 5.18, 28.8, cyanGlow);
-  const welcomeTex = makeDetailSign(res, 640, 128, '#080e1f', '#fbbf24', [
-    { text: 'SECTOR 09 • RAIN CORNER × ASTEROID B-612', color: '#fde047', size: 24, y: 44 },
-    { text: '◄ FOX & 2F SKY-BRIDGES   |   CASINO → ▲ 7F CLOUD NINE ►', color: '#38bdf8', size: 17, y: 92 },
-  ], sScale);
-  const welcomeBoard = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(8.8, 1.45)), res.mat(new THREE.MeshBasicMaterial({ map: welcomeTex, side: THREE.DoubleSide })));
-  welcomeBoard.position.set(0, 6.2, 28.8);
-  g.add(welcomeBoard);
+  if (signAtlas) {
+    signAtlas.addSignMesh(g, {
+      width: 640,
+      height: 128,
+      bg: '#080e1f',
+      border: '#fbbf24',
+      accent: '#38bdf8',
+      style: 'wayfinder',
+      icon: 'moon-cloud',
+      lines: [
+        { text: 'SECTOR 09 • RAIN CORNER × ASTEROID B-612', color: '#fde047', size: 24, y: 44 },
+        { text: '◄ FOX & 2F SKY-BRIDGES   |   CASINO → ▲ 7F CLOUD NINE ►', color: '#38bdf8', size: 17, y: 92 },
+      ],
+    }, { worldW: 8.8, worldH: 1.45, x: 0, y: 6.2, z: 28.8, emissive: 1.35, flickerAmt: 0.12 });
+  } else {
+    const welcomeTex = makeDetailSign(res, 640, 128, '#080e1f', '#fbbf24', [
+      { text: 'SECTOR 09 • RAIN CORNER × ASTEROID B-612', color: '#fde047', size: 24, y: 44 },
+      { text: '◄ FOX & 2F SKY-BRIDGES   |   CASINO → ▲ 7F CLOUD NINE ►', color: '#38bdf8', size: 17, y: 92 },
+    ], sScale);
+    const welcomeBoard = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(8.8, 1.45)), res.mat(new THREE.MeshBasicMaterial({ map: welcomeTex, side: THREE.DoubleSide })));
+    welcomeBoard.position.set(0, 6.2, 28.8);
+    g.add(welcomeBoard);
+  }
 
   // Glowing Golden Starlight Floor Stepping Dots guiding players straight to 1F Casino / Spire & 2F Sky-Ramp!
   const trailPts: Array<[number, number, number]> = [
@@ -170,13 +188,34 @@ export async function buildCityDetailsAndVignettes(
   const floorNames = ['01F CASINO', '02F MOSS', '03F TEA', '04F DRONES', '05F VINYL', '06F CLOUDS', '07F LOUNGE'];
   const floorCols = ['#fde047', '#34d399', '#fb7185', '#22d3ee', '#a855f7', '#f472b6', '#fde047'];
   for (let f = 0; f < SPIRE_FLOORS.length; f++) {
-    const bTex = makeDetailSign(res, 192, 64, '#080c1a', floorCols[f], [
-      { text: floorNames[f], color: floorCols[f], size: 22, y: 34 },
-    ], sScale);
-    const badge = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.62)), res.mat(new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })));
-    badge.position.set(4.78, SPIRE_FLOORS[f] + 1.55, SPIRE_CENTER.z - 2.8);
-    badge.rotation.y = -Math.PI / 2;
-    g.add(badge);
+    if (signAtlas) {
+      signAtlas.addSignMesh(g, {
+        width: 192,
+        height: 64,
+        bg: '#080c1a',
+        border: floorCols[f],
+        accent: floorCols[f],
+        style: f === 6 ? 'cloud-nine' : 'wayfinder',
+        lines: [{ text: floorNames[f], color: floorCols[f], size: 22, y: 34 }],
+      }, {
+        worldW: 1.85,
+        worldH: 0.62,
+        x: 4.78,
+        y: SPIRE_FLOORS[f] + 1.55,
+        z: SPIRE_CENTER.z - 2.8,
+        ry: -Math.PI / 2,
+        emissive: 1.2,
+        flickerAmt: 0.14,
+      });
+    } else {
+      const bTex = makeDetailSign(res, 192, 64, '#080c1a', floorCols[f], [
+        { text: floorNames[f], color: floorCols[f], size: 22, y: 34 },
+      ], sScale);
+      const badge = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.62)), res.mat(new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })));
+      badge.position.set(4.78, SPIRE_FLOORS[f] + 1.55, SPIRE_CENTER.z - 2.8);
+      badge.rotation.y = -Math.PI / 2;
+      g.add(badge);
+    }
   }
 
   await breathe();
@@ -289,13 +328,25 @@ export async function buildCityDetailsAndVignettes(
     mug.position.set(-0.08, 1.02, mz);
     cartGroup.add(mug);
   }
-  const cartSignTex = makeDetailSign(res, 192, 64, '#140b08', '#fbbf24', [
-    { text: '☕ TRAM ESPRESSO', color: '#fde047', size: 20, y: 34 },
-  ], sScale);
-  const cartSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.1, 0.36)), res.mat(new THREE.MeshBasicMaterial({ map: cartSignTex, side: THREE.DoubleSide })));
-  cartSign.position.set(-0.34, 0.62, 0);
-  cartSign.rotation.y = -Math.PI / 2;
-  cartGroup.add(cartSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(cartGroup, {
+      width: 192,
+      height: 64,
+      bg: '#140b08',
+      border: '#fbbf24',
+      accent: '#fde047',
+      style: 'menu-board',
+      lines: [{ text: '☕ TRAM ESPRESSO', color: '#fde047', size: 20, y: 34 }],
+    }, { worldW: 1.1, worldH: 0.36, x: -0.34, y: 0.62, z: 0, ry: -Math.PI / 2, emissive: 1.15, flickerAmt: 0.08 });
+  } else {
+    const cartSignTex = makeDetailSign(res, 192, 64, '#140b08', '#fbbf24', [
+      { text: '☕ TRAM ESPRESSO', color: '#fde047', size: 20, y: 34 },
+    ], sScale);
+    const cartSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.1, 0.36)), res.mat(new THREE.MeshBasicMaterial({ map: cartSignTex, side: THREE.DoubleSide })));
+    cartSign.position.set(-0.34, 0.62, 0);
+    cartSign.rotation.y = -Math.PI / 2;
+    cartGroup.add(cartSign);
+  }
   g.add(cartGroup);
 
   // Brass Coin-Op Observation Telescope on West Overpass overlooking the Shibuya Crosswalk!
@@ -321,11 +372,11 @@ export async function buildCityDetailsAndVignettes(
   // =========================================================================
   // 7. VIGNETTE 6: STOREFRONT A-FRAME CHALKBOARDS & POTTED BAMBOO PLANTERS
   // =========================================================================
-  const aFrames: Array<{ x: number; z: number; rotY: number; col: string; l1: string; l2: string }> = [
-    { x: -6.2, z: -8.6, rotY: 0.4, col: '#fb7185', l1: 'RAMEN SPECIAL', l2: 'SPICY MISO ¥880' },
-    { x: 6.2, z: 9.2, rotY: -0.35, col: '#fde047', l1: 'GEKKO 24H', l2: 'HOT MATCHA & BAO' },
-    { x: 6.0, z: -11.5, rotY: -0.5, col: '#22d3ee', l1: 'BIO-OPTICS', l2: 'FREE EYE SCAN' },
-    { x: 5.5, z: 20.0, rotY: -0.25, col: '#fde047', l1: '★ CLOUD NINE ★', l2: 'ENTER CASINO ▲' },
+  const aFrames: Array<{ x: number; z: number; rotY: number; col: string; l1: string; l2: string; icon: SignIcon }> = [
+    { x: -6.2, z: -8.6, rotY: 0.4, col: '#fb7185', l1: 'RAMEN SPECIAL', l2: 'SPICY MISO ¥880', icon: 'ramen' },
+    { x: 6.2, z: 9.2, rotY: -0.35, col: '#fde047', l1: 'GEKKO 24H', l2: 'HOT MATCHA & BAO', icon: 'lantern' },
+    { x: 6.0, z: -11.5, rotY: -0.5, col: '#22d3ee', l1: 'BIO-OPTICS', l2: 'FREE EYE SCAN', icon: 'eye' },
+    { x: 5.5, z: 20.0, rotY: -0.25, col: '#fde047', l1: '★ CLOUD NINE ★', l2: 'ENTER CASINO ▲', icon: 'moon-cloud' },
   ];
   for (const af of aFrames) {
     const ay = stationHeight(af.x, af.z);
@@ -336,14 +387,30 @@ export async function buildCityDetailsAndVignettes(
     boardA.rotation.x = -0.18;
     const boardB = addBox(ag, 0.62, 0.88, 0.05, 0, 0.44, -0.14, pbr.wood);
     boardB.rotation.x = 0.18;
-    const afTex = makeDetailSign(res, 160, 224, '#0c101b', af.col, [
-      { text: af.l1, color: af.col, size: 17, y: 76 },
-      { text: af.l2, color: '#f8fafc', size: 15, y: 142 },
-    ], sScale);
-    const face = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(0.54, 0.76)), res.mat(new THREE.MeshBasicMaterial({ map: afTex })));
-    face.position.set(0, 0.45, 0.175);
-    face.rotation.x = -0.18;
-    ag.add(face);
+    if (signAtlas) {
+      signAtlas.addSignMesh(ag, {
+        width: 160,
+        height: 224,
+        bg: '#0c101b',
+        border: af.col,
+        accent: af.col,
+        style: 'art-poster',
+        icon: af.icon,
+        lines: [
+          { text: af.l1, color: af.col, size: 17, y: 76 },
+          { text: af.l2, color: '#f8fafc', size: 15, y: 142 },
+        ],
+      }, { worldW: 0.54, worldH: 0.76, x: 0, y: 0.45, z: 0.175, rx: -0.18, emissive: 1.15, flickerAmt: 0.06 });
+    } else {
+      const afTex = makeDetailSign(res, 160, 224, '#0c101b', af.col, [
+        { text: af.l1, color: af.col, size: 17, y: 76 },
+        { text: af.l2, color: '#f8fafc', size: 15, y: 142 },
+      ], sScale);
+      const face = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(0.54, 0.76)), res.mat(new THREE.MeshBasicMaterial({ map: afTex })));
+      face.position.set(0, 0.45, 0.175);
+      face.rotation.x = -0.18;
+      ag.add(face);
+    }
     g.add(ag);
   }
 
@@ -378,13 +445,29 @@ export async function buildCityDetailsAndVignettes(
     crown.position.set(bx, 0.96, 0);
     baobabPlanter.add(trunk, crown);
   }
-  const baoSignTex = makeDetailSign(res, 224, 96, '#142012', '#fde047', [
-    { text: '⚠ BAOBAB SPROUTS', color: '#fde047', size: 19, y: 34 },
-    { text: 'PULL EARLY! — B-612', color: '#a7f3d0', size: 16, y: 68 },
-  ], sScale);
-  const baoSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.1, 0.48)), res.mat(new THREE.MeshBasicMaterial({ map: baoSignTex, side: THREE.DoubleSide })));
-  baoSign.position.set(0, 1.38, 0.25);
-  baobabPlanter.add(baoSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(baobabPlanter, {
+      width: 224,
+      height: 96,
+      bg: '#142012',
+      border: '#fde047',
+      accent: '#a7f3d0',
+      style: 'art-poster',
+      icon: 'asteroid',
+      lines: [
+        { text: '⚠ BAOBAB SPROUTS', color: '#fde047', size: 18, y: 34 },
+        { text: 'PULL EARLY! — B-612', color: '#a7f3d0', size: 15, y: 68 },
+      ],
+    }, { worldW: 1.1, worldH: 0.48, x: 0, y: 1.38, z: 0.25, emissive: 1.15, flickerAmt: 0.08 });
+  } else {
+    const baoSignTex = makeDetailSign(res, 224, 96, '#142012', '#fde047', [
+      { text: '⚠ BAOBAB SPROUTS', color: '#fde047', size: 19, y: 34 },
+      { text: 'PULL EARLY! — B-612', color: '#a7f3d0', size: 16, y: 68 },
+    ], sScale);
+    const baoSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.1, 0.48)), res.mat(new THREE.MeshBasicMaterial({ map: baoSignTex, side: THREE.DoubleSide })));
+    baoSign.position.set(0, 1.38, 0.25);
+    baobabPlanter.add(baoSign);
+  }
   g.add(baobabPlanter);
 
   // 5F Midnight Vinyl Library: The Geographer's Rotating Antique Brass Celestial Globe & Desk!
@@ -418,13 +501,29 @@ export async function buildCityDetailsAndVignettes(
   const cBack = addBox(chair, 0.82, 0.85, 0.1, 0, 0.76, -0.44, pbr.wood);
   cBack.rotation.x = -0.34;
   for (const ax of [-0.38, 0.38]) addBox(chair, 0.08, 0.46, 0.82, ax, 0.32, 0, pbr.wood);
-  const sunsetTex = makeDetailSign(res, 224, 84, '#1a0c12', '#fbbf24', [
-    { text: '44 SUNSETS IN ONE DAY', color: '#fde047', size: 17, y: 28 },
-    { text: 'PULL UP A CHAIR — B-612', color: '#fda4af', size: 14, y: 58 },
-  ], sScale);
-  const sunsetSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.05, 0.38)), res.mat(new THREE.MeshBasicMaterial({ map: sunsetTex, side: THREE.DoubleSide })));
-  sunsetSign.position.set(0, 1.38, -0.5);
-  chair.add(sunsetSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(chair, {
+      width: 224,
+      height: 84,
+      bg: '#1a0c12',
+      border: '#fbbf24',
+      accent: '#fda4af',
+      style: 'cloud-nine',
+      icon: 'moon-cloud',
+      lines: [
+        { text: '44 SUNSETS IN ONE DAY', color: '#fde047', size: 16, y: 28 },
+        { text: 'PULL UP A CHAIR — B-612', color: '#fda4af', size: 14, y: 58 },
+      ],
+    }, { worldW: 1.05, worldH: 0.38, x: 0, y: 1.38, z: -0.5, emissive: 1.2, flickerAmt: 0.06 });
+  } else {
+    const sunsetTex = makeDetailSign(res, 224, 84, '#1a0c12', '#fbbf24', [
+      { text: '44 SUNSETS IN ONE DAY', color: '#fde047', size: 17, y: 28 },
+      { text: 'PULL UP A CHAIR — B-612', color: '#fda4af', size: 14, y: 58 },
+    ], sScale);
+    const sunsetSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.05, 0.38)), res.mat(new THREE.MeshBasicMaterial({ map: sunsetTex, side: THREE.DoubleSide })));
+    sunsetSign.position.set(0, 1.38, -0.5);
+    chair.add(sunsetSign);
+  }
   g.add(chair);
 
   // 2) Brass Observatory Telescope on Cloud Nine aimed right up at Asteroid B-612!
@@ -564,7 +663,9 @@ export async function buildCityDetailsAndVignettes(
   });
   g.add(birdMesh);
 
-  // Batch all static micro-vignette & archway meshes by material while keeping animated pieces live!
+  // Batch all static micro-vignette & archway meshes by material + fold solid colors!
+  const skipMats = new Set<THREE.Material>([dotMat]);
+  if (signAtlas) skipMats.add(signAtlas.material);
   mergeStaticMeshesInGroup(g, res, {
     skipObjects: new Set<THREE.Object3D>([
       wellBucket,
@@ -574,7 +675,8 @@ export async function buildCityDetailsAndVignettes(
       geoGlobe,
       ...acFans,
     ]),
-    skipMaterials: new Set<THREE.Material>([dotMat]),
+    skipMaterials: skipMats,
+    foldSolidColors: true,
   });
 
   let wellLift = 0;

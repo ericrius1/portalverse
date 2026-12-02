@@ -13,6 +13,7 @@ import { createVolumetricConeTex, type ResourceBag } from './city';
 import type { CityPbrMaterialPack } from './pbrMaterials';
 import type { IPhonePerformanceProfile } from './iphoneMode';
 import { mergeStaticMeshesInGroup } from './perfBatch';
+import type { SignAtlasHandle } from './signAtlas';
 
 export interface InteriorsHandle {
   update: (dt: number, elapsed: number) => void;
@@ -65,6 +66,7 @@ export async function buildInteriorsAndLivingCity(
   solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] },
   perf: IPhonePerformanceProfile,
   pbr?: CityPbrMaterialPack,
+  signAtlas?: SignAtlasHandle,
 ): Promise<InteriorsHandle> {
   const root = new THREE.Group();
   root.name = 'sector-9-interiors-and-living-city';
@@ -176,22 +178,49 @@ export async function buildInteriorsAndLivingCity(
     }
   }
 
-  // Bright Neon Directional Stairway Wayfinding Signs (so players immediately discover upstairs!)
-  const nwStairSignTex = makeSignTex(res, 256, 96, '#081222', '#22d3ee', [
-    { text: '▲ 2F DECKARD LOFT', color: '#22d3ee', size: 22, y: 34 },
-    { text: '▲ 3F PIRATE ROOF', color: '#fb7185', size: 20, y: 68 },
-  ], sScale);
-  const nwStairSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: nwStairSignTex, side: THREE.DoubleSide })));
-  nwStairSign.position.set(-6.15, 2.35, -6.12);
-  root.add(nwStairSign);
+  // Bright Neon Directional Stairway Wayfinding Signs (packed into SignAtlas!)
+  if (signAtlas) {
+    signAtlas.addSignMesh(root, {
+      width: 256,
+      height: 96,
+      bg: '#081222',
+      border: '#22d3ee',
+      accent: '#fb7185',
+      style: 'wayfinder',
+      lines: [
+        { text: '▲ 2F DECKARD LOFT', color: '#22d3ee', size: 22, y: 34 },
+        { text: '▲ 3F PIRATE ROOF', color: '#fb7185', size: 20, y: 68 },
+      ],
+    }, { worldW: 1.85, worldH: 0.72, x: -6.15, y: 2.35, z: -6.12, emissive: 1.25, flickerAmt: 0.12 });
+    signAtlas.addSignMesh(root, {
+      width: 256,
+      height: 96,
+      bg: '#081d18',
+      border: '#10b981',
+      accent: '#fde047',
+      style: 'wayfinder',
+      lines: [
+        { text: '▲ 2F SYNTH ARCADE', color: '#34d399', size: 22, y: 34 },
+        { text: 'BIO-HYBRID LOUNGE', color: '#fde047', size: 19, y: 68 },
+      ],
+    }, { worldW: 1.85, worldH: 0.72, x: 7.45, y: 2.35, z: -9.55, emissive: 1.25, flickerAmt: 0.12 });
+  } else {
+    const nwStairSignTex = makeSignTex(res, 256, 96, '#081222', '#22d3ee', [
+      { text: '▲ 2F DECKARD LOFT', color: '#22d3ee', size: 22, y: 34 },
+      { text: '▲ 3F PIRATE ROOF', color: '#fb7185', size: 20, y: 68 },
+    ], sScale);
+    const nwStairSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: nwStairSignTex, side: THREE.DoubleSide })));
+    nwStairSign.position.set(-6.15, 2.35, -6.12);
+    root.add(nwStairSign);
 
-  const neStairSignTex = makeSignTex(res, 256, 96, '#081d18', '#10b981', [
-    { text: '▲ 2F SYNTH ARCADE', color: '#34d399', size: 22, y: 34 },
-    { text: 'BIO-HYBRID LOUNGE', color: '#fde047', size: 19, y: 68 },
-  ], sScale);
-  const neStairSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: neStairSignTex, side: THREE.DoubleSide })));
-  neStairSign.position.set(7.45, 2.35, -9.55);
-  root.add(neStairSign);
+    const neStairSignTex = makeSignTex(res, 256, 96, '#081d18', '#10b981', [
+      { text: '▲ 2F SYNTH ARCADE', color: '#34d399', size: 22, y: 34 },
+      { text: 'BIO-HYBRID LOUNGE', color: '#fde047', size: 19, y: 68 },
+    ], sScale);
+    const neStairSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: neStairSignTex, side: THREE.DoubleSide })));
+    neStairSign.position.set(7.45, 2.35, -9.55);
+    root.add(neStairSign);
+  }
 
   // =========================================================================
   // 2. NW FLOOR 2 (Y = 4.4) — WALKABLE "DECKARD'S RAIN LOFT" + WEST CATWALK
@@ -244,14 +273,31 @@ export async function buildInteriorsAndLivingCity(
   // Loft Furniture & Lived-In Noir Props!
   // 1. Esper Photo-Analysis Terminal Desk (North-Center)
   addBoxVisual(loftGroup, 2.2, 0.82, 0.9, -10.2, loftY + 0.41, -13.9, steelMat);
-  const esperTex = makeSignTex(res, 256, 160, '#04121d', '#22d3ee', [
-    { text: 'ESPER // SECTOR 09', color: '#22d3ee', size: 20, y: 34 },
-    { text: 'ENHANCE 224 TO 176', color: '#fde047', size: 17, y: 74 },
-    { text: 'POLYGON SEAM: X=±30', color: '#fb7185', size: 16, y: 118 },
-  ], sScale);
-  const esperScreen = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.35, 0.82)), res.mat(new THREE.MeshBasicMaterial({ map: esperTex })));
-  esperScreen.position.set(-10.2, loftY + 1.32, -14.15);
-  loftGroup.add(esperScreen);
+  if (signAtlas) {
+    signAtlas.addSignMesh(loftGroup, {
+      width: 256,
+      height: 160,
+      bg: '#04121d',
+      border: '#22d3ee',
+      accent: '#fde047',
+      style: 'arcade-crt',
+      icon: 'eye',
+      lines: [
+        { text: 'ESPER // SECTOR 09', color: '#22d3ee', size: 20, y: 34 },
+        { text: 'ENHANCE 224 TO 176', color: '#fde047', size: 17, y: 74 },
+        { text: 'POLYGON SEAM: X=±30', color: '#fb7185', size: 16, y: 118 },
+      ],
+    }, { worldW: 1.35, worldH: 0.82, x: -10.2, y: loftY + 1.32, z: -14.15, emissive: 1.25, flickerAmt: 0.16 });
+  } else {
+    const esperTex = makeSignTex(res, 256, 160, '#04121d', '#22d3ee', [
+      { text: 'ESPER // SECTOR 09', color: '#22d3ee', size: 20, y: 34 },
+      { text: 'ENHANCE 224 TO 176', color: '#fde047', size: 17, y: 74 },
+      { text: 'POLYGON SEAM: X=±30', color: '#fb7185', size: 16, y: 118 },
+    ], sScale);
+    const esperScreen = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.35, 0.82)), res.mat(new THREE.MeshBasicMaterial({ map: esperTex })));
+    esperScreen.position.set(-10.2, loftY + 1.32, -14.15);
+    loftGroup.add(esperScreen);
+  }
   solids.boxes.push({ minX: -11.35, maxX: -9.05, minZ: -14.4, maxZ: -13.4, minY: loftY, maxY: loftY + 1.4 });
 
   // 2. Noir Velvet Sofa + Glass Coffee Table with Whiskey Decanter (East-South overlooking crosswalk)
@@ -335,13 +381,29 @@ export async function buildInteriorsAndLivingCity(
 
   // Pirate Broadcast Rig + Spinning Dish + Skyward Signal Beam!
   addBoxVisual(roofGroup, 1.8, 1.15, 0.9, -10.2, roofY + 0.58, -12.8, steelMat);
-  const radioTex = makeSignTex(res, 256, 128, '#160612', '#fb7185', [
-    { text: 'PIRATE TX // 88.4 MHz', color: '#fb7185', size: 20, y: 36 },
-    { text: '[T] / TAP: PULSE SKY', color: '#22d3ee', size: 18, y: 84 },
-  ], sScale);
-  const radioScreen = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.5, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: radioTex })));
-  radioScreen.position.set(-10.2, roofY + 1.48, -12.34);
-  roofGroup.add(radioScreen);
+  if (signAtlas) {
+    signAtlas.addSignMesh(roofGroup, {
+      width: 256,
+      height: 128,
+      bg: '#160612',
+      border: '#fb7185',
+      accent: '#22d3ee',
+      style: 'arcade-crt',
+      icon: 'synth',
+      lines: [
+        { text: 'PIRATE TX // 88.4 MHz', color: '#fb7185', size: 20, y: 36 },
+        { text: '[T] / TAP: PULSE SKY', color: '#22d3ee', size: 18, y: 84 },
+      ],
+    }, { worldW: 1.5, worldH: 0.72, x: -10.2, y: roofY + 1.48, z: -12.34, emissive: 1.25, flickerAmt: 0.18 });
+  } else {
+    const radioTex = makeSignTex(res, 256, 128, '#160612', '#fb7185', [
+      { text: 'PIRATE TX // 88.4 MHz', color: '#fb7185', size: 20, y: 36 },
+      { text: '[T] / TAP: PULSE SKY', color: '#22d3ee', size: 18, y: 84 },
+    ], sScale);
+    const radioScreen = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.5, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: radioTex })));
+    radioScreen.position.set(-10.2, roofY + 1.48, -12.34);
+    roofGroup.add(radioScreen);
+  }
   solids.boxes.push({ minX: -11.15, maxX: -9.25, minZ: -13.3, maxZ: -12.3, minY: roofY, maxY: roofY + 1.6 });
 
   const dishPivot = new THREE.Group();
@@ -419,13 +481,29 @@ export async function buildInteriorsAndLivingCity(
   ];
   for (const cab of arcadeTitles) {
     addBoxVisual(loungeGroup, 0.92, 1.95, 0.78, cab.x, loftY + 0.98, -17.55, steelMat);
-    const aTex = makeSignTex(res, 128, 128, '#070b18', cab.col, [
-      { text: cab.name.split(' ')[0], color: cab.col, size: 22, y: 44 },
-      { text: cab.name.split(' ')[1] ?? '88', color: '#ffffff', size: 20, y: 84 },
-    ], sScale);
-    const scr = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(0.74, 0.64)), res.mat(new THREE.MeshBasicMaterial({ map: aTex })));
-    scr.position.set(cab.x, loftY + 1.38, -17.14);
-    loungeGroup.add(scr);
+    if (signAtlas) {
+      signAtlas.addSignMesh(loungeGroup, {
+        width: 128,
+        height: 128,
+        bg: '#070b18',
+        border: cab.col,
+        accent: cab.col,
+        style: 'arcade-crt',
+        icon: 'arcade',
+        lines: [
+          { text: cab.name.split(' ')[0], color: cab.col, size: 20, y: 44 },
+          { text: cab.name.split(' ')[1] ?? '88', color: '#ffffff', size: 18, y: 84 },
+        ],
+      }, { worldW: 0.74, worldH: 0.64, x: cab.x, y: loftY + 1.38, z: -17.14, emissive: 1.3, flickerAmt: 0.14 });
+    } else {
+      const aTex = makeSignTex(res, 128, 128, '#070b18', cab.col, [
+        { text: cab.name.split(' ')[0], color: cab.col, size: 22, y: 44 },
+        { text: cab.name.split(' ')[1] ?? '88', color: '#ffffff', size: 20, y: 84 },
+      ], sScale);
+      const scr = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(0.74, 0.64)), res.mat(new THREE.MeshBasicMaterial({ map: aTex })));
+      scr.position.set(cab.x, loftY + 1.38, -17.14);
+      loungeGroup.add(scr);
+    }
     solids.boxes.push({ minX: cab.x - 0.5, maxX: cab.x + 0.5, minZ: -18.0, maxZ: -17.1, minY: loftY, maxY: loftY + 2.0 });
   }
   // Neon Lounge Booth, Synth Bar Counter & Glowing Arcade Ceiling Chandelier!
@@ -587,23 +665,52 @@ export async function buildInteriorsAndLivingCity(
       }
     }
   }
-  const swStairTex = makeSignTex(res, 256, 84, '#180822', '#f472b6', [
-    { text: '▲ 2F SKY-BRIDGE LOOP', color: '#f472b6', size: 20, y: 30 },
-    { text: 'WEST OVERPASS & 7F SPIRE', color: '#fde047', size: 15, y: 60 },
-  ], sScale);
-  const swStairSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.95, 0.68)), res.mat(new THREE.MeshBasicMaterial({ map: swStairTex, side: THREE.DoubleSide })));
-  swStairSign.position.set(-7.15, 2.35, 7.15);
-  skyNet.add(swStairSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(skyNet, {
+      width: 256,
+      height: 84,
+      bg: '#180822',
+      border: '#f472b6',
+      accent: '#fde047',
+      style: 'wayfinder',
+      lines: [
+        { text: '▲ 2F SKY-BRIDGE LOOP', color: '#f472b6', size: 20, y: 30 },
+        { text: 'WEST OVERPASS & 7F SPIRE', color: '#fde047', size: 15, y: 60 },
+      ],
+    }, { worldW: 1.95, worldH: 0.68, x: -7.15, y: 2.35, z: 7.15, emissive: 1.25, flickerAmt: 0.12 });
 
-  // Clear glowing wayfinding sign at SE Gekko 2F Terrace -> Static Spire Express Sky-Ramp!
-  const spireRampTex = makeSignTex(res, 256, 84, '#061c14', '#34d399', [
-    { text: '▲ TO 7F CLOUD NINE', color: '#fde047', size: 20, y: 30 },
-    { text: 'SPIRE 2F MOSS BALCONY', color: '#34d399', size: 16, y: 60 },
-  ], sScale);
-  const spireRampSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(2.1, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: spireRampTex, side: THREE.DoubleSide })));
-  spireRampSign.position.set(11.1, loftY + 2.45, 15.75);
-  skyNet.add(spireRampSign);
-  mergeStaticMeshesInGroup(skyNet, res);
+    signAtlas.addSignMesh(skyNet, {
+      width: 256,
+      height: 84,
+      bg: '#061c14',
+      border: '#34d399',
+      accent: '#fde047',
+      style: 'cloud-nine',
+      icon: 'moon-cloud',
+      lines: [
+        { text: '▲ TO 7F CLOUD NINE', color: '#fde047', size: 20, y: 30 },
+        { text: 'SPIRE 2F MOSS BALCONY', color: '#34d399', size: 16, y: 60 },
+      ],
+    }, { worldW: 2.1, worldH: 0.72, x: 11.1, y: loftY + 2.45, z: 15.75, emissive: 1.3, flickerAmt: 0.08 });
+  } else {
+    const swStairTex = makeSignTex(res, 256, 84, '#180822', '#f472b6', [
+      { text: '▲ 2F SKY-BRIDGE LOOP', color: '#f472b6', size: 20, y: 30 },
+      { text: 'WEST OVERPASS & 7F SPIRE', color: '#fde047', size: 15, y: 60 },
+    ], sScale);
+    const swStairSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.95, 0.68)), res.mat(new THREE.MeshBasicMaterial({ map: swStairTex, side: THREE.DoubleSide })));
+    swStairSign.position.set(-7.15, 2.35, 7.15);
+    skyNet.add(swStairSign);
+
+    const spireRampTex = makeSignTex(res, 256, 84, '#061c14', '#34d399', [
+      { text: '▲ TO 7F CLOUD NINE', color: '#fde047', size: 20, y: 30 },
+      { text: 'SPIRE 2F MOSS BALCONY', color: '#34d399', size: 16, y: 60 },
+    ], sScale);
+    const spireRampSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(2.1, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: spireRampTex, side: THREE.DoubleSide })));
+    spireRampSign.position.set(11.1, loftY + 2.45, 15.75);
+    skyNet.add(spireRampSign);
+  }
+  const skyNetSkipMats = signAtlas ? new Set<THREE.Material>([signAtlas.material]) : undefined;
+  mergeStaticMeshesInGroup(skyNet, res, { skipMaterials: skyNetSkipMats, foldSolidColors: true });
 
   // =========================================================================
   // 5. LIVING ANIMATED WINDOWS ON SURROUNDING MEGABUILDING TOWERS!
@@ -741,7 +848,9 @@ export async function buildInteriorsAndLivingCity(
     });
   }
 
-  // Batch all ~250 static stairs, 1F/2F/3F walls, furniture & sidewalk props by material (~15 draw calls!)
+  // Batch all ~250 static stairs, 1F/2F/3F walls, furniture & sidewalk props by material + fold solid colors!
+  const intSkipMats = new Set<THREE.Material>([signalBeamMat]);
+  if (signAtlas) intSkipMats.add(signAtlas.material);
   mergeStaticMeshesInGroup(root, res, {
     skipObjects: new Set<THREE.Object3D>([
       ceilingFan,
@@ -752,7 +861,8 @@ export async function buildInteriorsAndLivingCity(
       ...windowScenes.map(ws => ws.silhouette),
       ...windowScenes.map(ws => ws.tvGlow),
     ]),
-    skipMaterials: new Set<THREE.Material>([signalBeamMat]),
+    skipMaterials: intSkipMats,
+    foldSolidColors: true,
   });
 
   let signalPulse = 0;

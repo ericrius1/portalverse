@@ -551,149 +551,127 @@ describe('multi-story stairs, solid interior walls, Sims AI engine, and Block 32
     const batches = mergeStaticMeshesInGroup(grp, res, { skipObjects: new Set([animated]) });
     expect(batches).toBe(1);
     expect(grp.children).toHaveLength(2); // animated mesh + 1 merged static batch
+
+    // 5. Vertex-color GLB compaction folds matte, metallic & emissive materials into <= 3 meshes
+    const colorfulGlb = new THREE.Group();
+    const mats = [
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.8, metalness: 0.1 }),
+      new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.75, metalness: 0.15 }),
+      new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.25, metalness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.2, metalness: 0.9 }),
+      new THREE.MeshStandardMaterial({ color: '#22d3ee', emissive: '#22d3ee', emissiveIntensity: 2.0 }),
+      new THREE.MeshStandardMaterial({ color: '#f43f5e', emissive: '#f43f5e', emissiveIntensity: 2.0 }),
+    ];
+    mats.forEach((m, i) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), m);
+      mesh.position.set(i * 2, 0, 0);
+      colorfulGlb.add(mesh);
+    });
+    const foldedGlb = compactStaticGltfScene(colorfulGlb, 'folded-tower', { foldVertexColors: true });
+    expect(foldedGlb.children).toHaveLength(3); // matte + metal + emissive
+
+    // 6. Static solid-color folding collapses 6 different colored materials into 3 vertex-colored draws
+    const solidGroup = new THREE.Group();
+    mats.forEach((m, i) => {
+      for (let k = 0; k < 2; k++) {
+        const mesh = new THREE.Mesh(res.geo(new THREE.BoxGeometry(1, 1, 1)), m);
+        mesh.position.set(i * 2, k * 2, 0);
+        solidGroup.add(mesh);
+      }
+    });
+    const foldedBatches = mergeStaticMeshesInGroup(solidGroup, res, { foldSolidColors: true });
+    expect(foldedBatches).toBe(3);
+    expect(solidGroup.children).toHaveLength(3);
+
     res.dispose();
     matA.dispose();
     matB.dispose();
+    for (const m of mats) m.dispose();
   });
 
-  it('keeps all minimalist Zen sculptural Blender landmarks clear of the N-S portal promenade, E-W trolley canal, and each other', async () => {
-    const { ZEN_LANDMARK_FOOTPRINTS } = await import('./zenSanctuary');
-    expect(ZEN_LANDMARK_FOOTPRINTS.length).toBeGreaterThanOrEqual(8);
+  it('packs 100+ neon signs into one SignAtlas texture and merges static sign meshes into 1 draw call', async () => {
+    const THREE = await import('three/webgpu');
+    const { createResourceBag } = await import('./city');
+    const { createSignAtlas, ShelfPacker } = await import('./signAtlas');
 
-    for (const lm of ZEN_LANDMARK_FOOTPRINTS) {
-      expect(Math.abs(lm.x) - lm.radius, `${lm.id} must clear N-S portal avenue`).toBeGreaterThan(PEDESTRIAN_HALF_WIDTH);
-      expect(Math.abs(lm.z) - lm.radius, `${lm.id} must clear E-W trolley canal`).toBeGreaterThan(CROSS_ROAD_HALF_WIDTH);
+    const packer = new ShelfPacker(2048, 2048, 4);
+    for (let i = 0; i < 110; i++) {
+      const rect = packer.alloc(i % 5 === 0 ? 128 : 256, i % 5 === 0 ? 256 : 96);
+      expect(rect).not.toBeNull();
     }
+    expect(packer.getStats().count).toBe(110);
 
-    for (let i = 0; i < ZEN_LANDMARK_FOOTPRINTS.length; i++) {
-      for (let j = i + 1; j < ZEN_LANDMARK_FOOTPRINTS.length; j++) {
-        const a = ZEN_LANDMARK_FOOTPRINTS[i];
-        const b = ZEN_LANDMARK_FOOTPRINTS[j];
-        const dist = Math.hypot(a.x - b.x, a.z - b.z);
-        expect(dist, `${a.id} overlaps ${b.id}`).toBeGreaterThan(a.radius + b.radius);
-      }
+    const res = createResourceBag();
+    const root = new THREE.Group();
+    const atlas = createSignAtlas(res, { size: 2048 });
+    for (let i = 0; i < 64; i++) {
+      const rect = atlas.registerSign({
+        width: 256,
+        height: 96,
+        bg: '#080e1f',
+        border: '#22d3ee',
+        style: i % 2 === 0 ? 'neon-marquee' : 'cloud-nine',
+        lines: [{ text: `SIGN ${i}`, color: '#fde047', size: 20, y: 48 }],
+      });
+      expect(rect.u0).toBeGreaterThanOrEqual(0);
+      expect(rect.u1).toBeLessThanOrEqual(1);
+      expect(rect.v0).toBeGreaterThanOrEqual(0);
+      expect(rect.v1).toBeLessThanOrEqual(1);
+      expect(rect.v1).toBeGreaterThan(rect.v0);
+      atlas.addSignQuad(root, rect, { worldW: 2.0, worldH: 0.75, x: i * 3, y: 2, z: 0 });
     }
-  });
-});
-
-describe('Lonely Midnight Tokyo Maze, Underground Subway, Hidden Cats & Playable CRT Arcades', () => {
-  it('keeps entrance and exit portals flat at Y = 0 and clears all N-S portal and E-W streetcar corridors', async () => {
-    const {
-      MIDNIGHT_BLOCKS,
-      MIDNIGHT_SUBWAY_OPENINGS,
-      clearsCorridors,
-      midnightHeight,
-    } = await import('./midnightLayout');
-
-    for (const pz of [ENTRANCE_Z, EXIT_Z]) {
-      for (const dx of [-4, -1.5, 0, 1.5, 4]) {
-        for (const dz of [-2, 0, 2]) {
-          expect(midnightHeight(dx, pz + dz, 0)).toBe(0);
-        }
-      }
-    }
-
-    // Continuous portal-to-portal path at Y = 0
-    for (let z = ENTRANCE_Z; z >= EXIT_Z; z -= 0.5) {
-      expect(midnightHeight(0, z, 0)).toBe(0);
-    }
-
-    // All 12 blocks and 4 subway stairwell cutouts keep main corridors completely clear
-    expect(MIDNIGHT_BLOCKS).toHaveLength(12);
-    for (const b of MIDNIGHT_BLOCKS) {
-      expect(clearsCorridors(b), `${b.id} must clear N-S & E-W corridors`).toBe(true);
-    }
-    expect(MIDNIGHT_SUBWAY_OPENINGS).toHaveLength(4);
-    for (const o of MIDNIGHT_SUBWAY_OPENINGS) {
-      expect(clearsCorridors(o), 'subway opening must clear N-S & E-W corridors').toBe(true);
-    }
+    await atlas.finalizeAsync();
+    expect(atlas.getSignCount()).toBe(64);
+    expect(root.children).toHaveLength(1); // ALL 64 static signs merged into 1 single draw call!
+    res.dispose();
   });
 
-  it('supports seamless traversal from Street (0) down into Tokyo Subway (-4.2) and up through 2F (4.4) -> 3F (8.8) -> Lo-Fi Rooftop Bar (13.2)', async () => {
-    const {
-      MIDNIGHT_F2_Y,
-      MIDNIGHT_F3_Y,
-      MIDNIGHT_ROOF_Y,
-      MIDNIGHT_SUB_Y,
-      midnightHeight,
-    } = await import('./midnightLayout');
+  it('instances 30 articulated characters, umbrellas, bio-parts, and dissolve cages into <= 24 GPU draw calls', async () => {
+    const THREE = await import('three/webgpu');
+    const { createResourceBag } = await import('./city');
+    const { CharacterInstancePool } = await import('./characterPool');
 
-    // 1. Descend SW Subway Stairwell D1 smoothly from street (X=-7.4 -> -13.6, Z=16.4)
-    let curY = 0;
-    for (let x = -7.4; x >= -13.6; x -= 0.4) {
-      const nextY = midnightHeight(x, 16.4, curY);
-      expect(nextY).toBeLessThanOrEqual(curY + 0.01);
-      curY = nextY;
+    // Mock articulated cyber_human scene with all 6 pivots & TrenchCoat/NeonAccent/Skin materials
+    const mockHuman = new THREE.Group();
+    const coatMat = new THREE.MeshStandardMaterial({ name: 'TrenchCoat', color: '#1e293b' });
+    const accentMat = new THREE.MeshStandardMaterial({ name: 'NeonAccent', color: '#22d3ee' });
+    const skinMat = new THREE.MeshStandardMaterial({ name: 'HumanSkin', color: '#e6be9e' });
+    for (const pName of ['Head', 'Torso', 'ArmL', 'ArmR', 'LegL', 'LegR']) {
+      const p = new THREE.Group();
+      p.name = pName;
+      p.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.4, 0.2), pName === 'Head' ? skinMat : coatMat));
+      if (pName === 'Torso') p.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), accentMat));
+      mockHuman.add(p);
     }
-    curY = midnightHeight(-13.6, 16.4, curY);
-    expect(curY).toBeCloseTo(MIDNIGHT_SUB_Y, 2);
 
-    // 2. Walk across Underground Concourse, Yoru Bar & Subway Platform without snapping up to street
-    expect(midnightHeight(-11.0, 4.0, curY)).toBeCloseTo(MIDNIGHT_SUB_Y, 2);
-    expect(midnightHeight(0.0, -13.0, curY)).toBeCloseTo(MIDNIGHT_SUB_Y, 2);
-    expect(midnightHeight(11.0, -4.2, curY)).toBeCloseTo(MIDNIGHT_SUB_Y, 2);
+    const res = createResourceBag();
+    const pool = new CharacterInstancePool(mockHuman, res);
+    const speciesList = ['future-punk', 'kitsune-hybrid', 'neko-hybrid', 'okami-hybrid', 'usagi-hybrid'] as const;
+    const rigs = Array.from({ length: 30 }, (_, i) =>
+      pool.allocate({
+        species: speciesList[i % speciesList.length],
+        skin: '#e6be9e',
+        jacket: '#312e81',
+        accent: '#22d3ee',
+        pants: '#0f172a',
+        hair: '#fb923c',
+        wireColor: '#22d3ee',
+      }, true),
+    );
+    pool.finalize();
+    pool.syncMatrices();
 
-    // 3. Climb back up NE Subway Stairwell D4 from Subway (-4.2) to Street (0.0)
-    for (let x = 13.4; x >= 7.2; x -= 0.4) {
-      curY = midnightHeight(x, -11.4, curY);
-    }
-    curY = midnightHeight(7.2, -11.4, curY);
-    expect(curY).toBeCloseTo(0, 2);
+    expect(pool.getCharacterCount()).toBe(30);
+    expect(pool.getDrawCallCount()).toBeLessThanOrEqual(24);
+    expect(pool.getDrawCallCount()).toBeGreaterThan(0);
 
-    // 4. Climb U1 (Street -> 2F), U4 (2F -> 3F), and U6 (3F -> 4F Lo-Fi Rooftop Bar)
-    curY = 0;
-    for (let x = -6.8; x >= -13.4; x -= 0.4) {
-      curY = midnightHeight(x, -7.2, curY);
-    }
-    curY = midnightHeight(-13.4, -7.2, curY);
-    expect(curY).toBeCloseTo(MIDNIGHT_F2_Y, 2);
+    // Verify distance polygon dissolve updates cleanly without throwing
+    rigs[0].applyDissolve({ solidOpacity: 0.1, wireOpacity: 0.85, visible: true });
+    pool.syncMatrices();
 
-    for (let z = -7.2; z >= -13.4; z -= 0.4) {
-      curY = midnightHeight(-14.4, z, curY);
-    }
-    curY = midnightHeight(-14.4, -13.4, curY);
-    expect(curY).toBeCloseTo(MIDNIGHT_F3_Y, 2);
-
-    for (let x = -13.0; x <= -6.6; x += 0.4) {
-      curY = midnightHeight(x, -14.6, curY);
-    }
-    curY = midnightHeight(-6.6, -14.6, curY);
-    expect(curY).toBeCloseTo(MIDNIGHT_ROOF_Y, 2);
-    // Standing on the Lo-Fi Midnight Rooftop Bar holds steady at +13.2 m
-    expect(midnightHeight(4.2, -12.0, curY)).toBeCloseTo(MIDNIGHT_ROOF_Y, 2);
-  });
-
-  it('cycles the Tokyo Underground Subway Train cleanly and places all 8 hidden cats and 3 playable CRT arcades', async () => {
-    const {
-      ARCADE_CABINETS,
-      HIDDEN_CATS,
-      createSubwayState,
-      stepSubwayTrain,
-    } = await import('./midnightLayout');
-
-    expect(HIDDEN_CATS).toHaveLength(8);
-    expect(new Set(HIDDEN_CATS.map(c => c.id)).size).toBe(8);
-    expect(ARCADE_CABINETS).toHaveLength(3);
-    expect(new Set(ARCADE_CABINETS.map(c => c.id))).toEqual(new Set(['snake', 'breakout', 'pong']));
-
-    const train = createSubwayState(0.5);
-    expect(train.phase).toBe('TUNNEL_WAIT');
-    let sawApproaching = false;
-    let sawBoarding = false;
-    let sawDeparting = false;
-    let sawArrivedEvent = false;
-    for (let i = 0; i < 400; i++) {
-      stepSubwayTrain(train, 0.1);
-      if (train.phase === 'APPROACHING') sawApproaching = true;
-      if (train.phase === 'BOARDING') sawBoarding = true;
-      if (train.phase === 'DEPARTING') sawDeparting = true;
-      if (train.arrivedEvent) sawArrivedEvent = true;
-      if (sawDeparting && train.phase === 'TUNNEL_WAIT') break;
-    }
-    expect(sawApproaching).toBe(true);
-    expect(sawBoarding).toBe(true);
-    expect(sawDeparting).toBe(true);
-    expect(sawArrivedEvent).toBe(true);
+    res.dispose();
+    coatMat.dispose();
+    accentMat.dispose();
+    skinMat.dispose();
   });
 });
-

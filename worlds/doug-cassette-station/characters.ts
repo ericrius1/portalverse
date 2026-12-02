@@ -21,6 +21,7 @@ import {
 } from './worldState';
 import { createOrganicTailGeo } from './models';
 import { createVolumetricConeTex, type BlenderAssetPack, type ResourceBag } from './city';
+import type { CharacterInstancePool } from './characterPool';
 import { DESKTOP_ROOM_PROFILE, type IPhonePerformanceProfile } from './iphoneMode';
 import {
   FLOOR_2_Y,
@@ -85,7 +86,11 @@ export function buildCharacterModel(
   tails: SharedTailGeos,
   palette: CharacterPalette,
   includeWireframe = true,
+  pool?: CharacterInstancePool,
 ): CharacterRig {
+  if (pool) {
+    return pool.allocate(palette, includeWireframe);
+  }
   const group = new THREE.Group();
   const solidMats: THREE.Material[] = [];
   const wireMat = includeWireframe
@@ -294,12 +299,15 @@ export function buildCyberScooter(
   assets: BlenderAssetPack,
   tails: SharedTailGeos,
   riderPalette: CharacterPalette,
+  pool?: CharacterInstancePool,
+  sharedConeTex?: THREE.Texture,
+  sharedBeamGeo?: THREE.BufferGeometry,
+  sharedWireGeo?: THREE.BufferGeometry,
 ): {
   group: THREE.Group;
   applyDissolve: (factors: DissolveFactors) => void;
 } {
   const group = new THREE.Group();
-  const solidMats: THREE.Material[] = [];
   const wireMat = res.mat(new THREE.MeshBasicMaterial({
     color: riderPalette.wireColor,
     wireframe: true,
@@ -309,52 +317,64 @@ export function buildCyberScooter(
     depthWrite: false,
   }));
 
+  // Keep scooter solid meshes opaque PBR (zero alpha-blended PBR overdraw!) and swap cleanly into wireframe cage past Block 32
   const scooterSolid = assets.scooter.scene.clone(true);
   const accentColor = new THREE.Color(riderPalette.accent);
   const bodyColor = new THREE.Color(riderPalette.jacket).offsetHSL(0, 0, 0.08);
+  const matCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
   scooterSolid.traverse(child => {
     const mesh = child as THREE.Mesh;
     if (!mesh.isMesh) return;
     const src = mesh.material as THREE.MeshStandardMaterial;
-    const mat = src.clone();
-    mat.transparent = true;
-    mat.envMapIntensity = 1.7;
-    if (src.name === 'ScooterBody') mat.color.copy(bodyColor);
-    else if (src.name === 'ScooterAccent') {
-      mat.color.copy(accentColor);
-      mat.emissive.copy(accentColor);
-      mat.emissiveIntensity = 2.4;
+    const isTinted = src.name === 'ScooterBody' || src.name === 'ScooterAccent';
+    if (!isTinted) {
+      if ('envMapIntensity' in src) src.envMapIntensity = 1.65;
+      return;
     }
-    res.mat(mat);
+    let mat = matCache.get(src);
+    if (!mat) {
+      mat = src.clone();
+      mat.envMapIntensity = 1.7;
+      if (src.name === 'ScooterBody') mat.color.copy(bodyColor);
+      else if (src.name === 'ScooterAccent') {
+        mat.color.copy(accentColor);
+        mat.emissive.copy(accentColor);
+        mat.emissiveIntensity = 2.4;
+      }
+      res.mat(mat);
+      matCache.set(src, mat);
+    }
     mesh.material = mat;
-    solidMats.push(mat);
   });
   group.add(scooterSolid);
 
-  const scooterWire = assets.scooter.scene.clone(true);
-  scooterWire.scale.setScalar(1.022);
-  scooterWire.traverse(child => {
-    const mesh = child as THREE.Mesh;
-    if (mesh.isMesh) mesh.material = wireMat;
-  });
+  // Single lightweight wireframe dissolve cage instead of cloning all scooter sub-meshes!
+  const scooterWire = new THREE.Mesh(
+    sharedWireGeo ?? res.geo(new THREE.BoxGeometry(2.1, 0.95, 0.82, 2, 1, 1)),
+    wireMat,
+  );
+  scooterWire.position.set(0, 0.52, 0);
   scooterWire.visible = false;
   group.add(scooterWire);
 
-  // Soft gradient-faded volumetric road headlight beam (bright at headlamp, vanishing cleanly into rain)
+  // Soft gradient-faded volumetric road headlight beam (shared cone texture & geometry!)
   const beamMat = res.mat(new THREE.MeshBasicMaterial({
     color: riderPalette.accent,
-    map: res.tex(createVolumetricConeTex()),
+    map: sharedConeTex ?? res.tex(createVolumetricConeTex()),
     transparent: true,
     opacity: 0.22,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   }));
-  const beam = new THREE.Mesh(res.geo(new THREE.ConeGeometry(0.58, 3.6, 20, 1, true).rotateZ(Math.PI / 2)), beamMat);
+  const beam = new THREE.Mesh(
+    sharedBeamGeo ?? res.geo(new THREE.ConeGeometry(0.58, 3.6, 14, 1, true).rotateZ(Math.PI / 2)),
+    beamMat,
+  );
   beam.position.set(2.82, 0.48, 0);
   group.add(beam);
 
-  const rider = buildCharacterModel(res, assets, tails, riderPalette);
+  const rider = buildCharacterModel(res, assets, tails, riderPalette, true, pool);
   rider.umbrella.visible = false;
   rider.group.rotation.y = Math.PI / 2;
   rider.group.position.set(-0.1, 0.2, 0);
@@ -364,15 +384,32 @@ export function buildCyberScooter(
   rider.rightArm.rotation.x = -1.04;
   group.add(rider.group);
 
+  let lastVisible = true;
+  let lastSolidVis = true;
+  let lastWire = -1;
+
   return {
     group,
     applyDissolve(f: DissolveFactors) {
-      group.visible = f.visible;
-      scooterSolid.visible = f.solidOpacity > 0.02;
-      for (const m of solidMats) m.opacity = f.solidOpacity;
-      scooterWire.visible = f.wireOpacity > 0.02;
-      wireMat.opacity = f.wireOpacity;
-      beamMat.opacity = f.solidOpacity * 0.22;
+      if (f.visible !== lastVisible) {
+        group.visible = f.visible;
+        lastVisible = f.visible;
+      }
+      if (!f.visible) {
+        rider.applyDissolve(f);
+        return;
+      }
+      const showSolid = f.solidOpacity > 0.3;
+      if (showSolid !== lastSolidVis) {
+        scooterSolid.visible = showSolid;
+        beam.visible = showSolid;
+        lastSolidVis = showSolid;
+      }
+      if (Math.abs(f.wireOpacity - lastWire) > 0.02) {
+        lastWire = f.wireOpacity;
+        scooterWire.visible = f.wireOpacity > 0.04;
+        wireMat.opacity = f.wireOpacity;
+      }
       rider.applyDissolve(f);
     },
   };
@@ -402,6 +439,7 @@ export function buildStreetLife(
   res: ResourceBag,
   assets: BlenderAssetPack,
   perf: IPhonePerformanceProfile = DESKTOP_ROOM_PROFILE,
+  pool?: CharacterInstancePool,
 ): StreetLifeHandle {
   const rand = seededRandom(204977);
   const tails = createSharedTailGeos(res);
@@ -416,7 +454,7 @@ export function buildStreetLife(
     pants: '#1e293b',
     hair: '#334155',
     wireColor: '#fb7185',
-  }, false);
+  }, false, pool);
   chefKenta.umbrella.visible = false;
   chefKenta.group.position.set(NOODLE_BAR_POS.x + 0.85, stationHeight(NOODLE_BAR_POS.x, NOODLE_BAR_POS.z), NOODLE_BAR_POS.z);
   chefKenta.group.rotation.y = Math.PI / 2;
@@ -445,7 +483,7 @@ export function buildStreetLife(
     pants: '#1e293b',
     hair: '#f97316',
     wireColor: '#22d3ee',
-  }, false);
+  }, false, pool);
   const sableBaseX = OPTICS_SHOP_POS.x - 2.15;
   const sableBaseZ = OPTICS_SHOP_POS.z + 0.6;
   drSable.group.position.set(sableBaseX, stationHeight(sableBaseX, sableBaseZ), sableBaseZ);
@@ -475,7 +513,7 @@ export function buildStreetLife(
     pants: '#0f172a',
     hair: '#22d3ee',
     wireColor: '#f472b6',
-  }, false);
+  }, false, pool);
   const minaX = ANALOG_SHOP_POS.x + 2.4;
   const minaZ = ANALOG_SHOP_POS.z - 1.2;
   mina9.group.position.set(minaX, stationHeight(minaX, minaZ), minaZ);
@@ -505,7 +543,7 @@ export function buildStreetLife(
     pants: '#1e293b',
     hair: '#94a3b8',
     wireColor: '#fbbf24',
-  }, false);
+  }, false, pool);
   const bakuX = CONBINI_POS.x - 2.35;
   const bakuZ = CONBINI_POS.z - 1.4;
   baku.group.position.set(bakuX, stationHeight(bakuX, bakuZ), bakuZ);
@@ -566,7 +604,7 @@ export function buildStreetLife(
       pants: '#0f172a',
       hair: s.hair,
       wireColor: s.accent,
-    }, false);
+    }, false, pool);
     rig.umbrella.visible = false;
     const sz = NOODLE_BAR_POS.z - 2.6 + s.seatIdx * 1.04;
     const sx = NOODLE_BAR_POS.x + 2.72;
@@ -607,7 +645,7 @@ export function buildStreetLife(
         pants: '#1e293b',
         hair: '#f8fafc',
         wireColor: '#f472b6',
-      }),
+      }, true, pool),
       waitX: BUS_STOP_POS.x - 0.9,
       waitZ: BUS_STOP_POS.z + 0.35,
       state: 'WAITING',
@@ -622,7 +660,7 @@ export function buildStreetLife(
         pants: '#0f172a',
         hair: '#fde047',
         wireColor: '#34d399',
-      }),
+      }, true, pool),
       waitX: BUS_STOP_POS.x + 1.1,
       waitZ: BUS_STOP_POS.z + 0.35,
       state: 'WAITING',
@@ -767,7 +805,7 @@ export function buildStreetLife(
       pants: '#0f172a',
       hair: cfg.hair,
       wireColor: cfg.accent,
-    }, false);
+    }, false, pool);
     const plumbobMat = res.mat(new THREE.MeshBasicMaterial({
       color: moodPlumbobColor(st.mood),
       transparent: true,
@@ -819,7 +857,7 @@ export function buildStreetLife(
   const walkerCount = perf.strollerCount;
   for (let i = 0; i < walkerCount; i++) {
     const p = walkerPalettes[i % walkerPalettes.length];
-    const rig = buildCharacterModel(res, assets, tails, p, true);
+    const rig = buildCharacterModel(res, assets, tails, p, true, pool);
     const axis: 'x' | 'z' = i < Math.ceil(walkerCount * 0.6) ? 'x' : 'z';
     const side = i % 2 === 0 ? -1 : 1;
     const lane = axis === 'x' ? side * (6.75 + (i % 3) * 0.45) : side * (4.15 + (i % 2) * 0.45);
@@ -873,10 +911,22 @@ export function buildStreetLife(
     { species: 'future-punk', skin: '#e6be9e', jacket: '#1e3a8a', accent: '#38bdf8', pants: '#0f172a', hair: '#f472b6', wireColor: '#38bdf8' },
   ];
   const scooterCount = Math.min(scooterPalettes.length, perf.scooterCount);
+  const sharedScooterConeTex = res.tex(createVolumetricConeTex());
+  const sharedScooterBeamGeo = res.geo(new THREE.ConeGeometry(0.58, 3.6, 14, 1, true).rotateZ(Math.PI / 2));
+  const sharedScooterWireGeo = res.geo(new THREE.BoxGeometry(2.1, 0.95, 0.82, 2, 1, 1));
   for (let i = 0; i < scooterCount; i++) {
     const dir = i % 2 === 0 ? -1 : 1;
     const sz = dir < 0 ? SCOOTER_LANE_WEST_Z : SCOOTER_LANE_EAST_Z;
-    const sc = buildCyberScooter(res, assets, tails, scooterPalettes[i]);
+    const sc = buildCyberScooter(
+      res,
+      assets,
+      tails,
+      scooterPalettes[i],
+      pool,
+      sharedScooterConeTex,
+      sharedScooterBeamGeo,
+      sharedScooterWireGeo,
+    );
     const sx = -31 + (i / scooterCount) * 62;
     sc.group.position.set(sx, 0, sz);
     sc.group.rotation.y = dir > 0 ? 0 : Math.PI;

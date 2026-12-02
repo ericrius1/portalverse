@@ -16,9 +16,10 @@ import {
   type SolidBox,
   type SolidCylinder,
 } from './terrain';
-import { createHoloRibbonMaterial } from './shaders';
+import { createGpuSteamMaterial, createHoloRibbonMaterial } from './shaders';
 import type { DissolveFactors, ShopId } from './worldState';
 import { DESKTOP_ROOM_PROFILE, type IPhonePerformanceProfile } from './iphoneMode';
+import type { SignAtlasHandle } from './signAtlas';
 
 import noodleBarUrl from './assets/white_dragon_noodle_bar.glb?url';
 import towerUrl from './assets/neo_tokyo_tower.glb?url';
@@ -38,6 +39,7 @@ import {
   compactArticulatedGltfScene,
   compactStaticGltfScene,
   mergeStaticMeshesInGroup,
+  type GltfInstanceCollector,
   type InstanceTransform,
 } from './perfBatch';
 
@@ -56,78 +58,87 @@ export interface BlenderAssetPack {
   utilityCluster: GLTF;
 }
 
+// Module-level GLB template cache: load & vertex-color-compact all 12 Blender GLBs ONCE per session
+// so preview+active mounts and re-entries across the portal loop reuse shared GPU buffers with zero re-parse stall!
+let cachedBlenderAssetsPromise: Promise<BlenderAssetPack> | null = null;
+
 export async function loadBlenderAssets(): Promise<BlenderAssetPack> {
-  const [
-    noodleBar,
-    tower,
-    trolley,
-    scooter,
-    human,
-    roseShrine,
-    taxiSpinner,
-    biplane,
-    streetKiosk,
-    hiveTenement,
-    pipeGantry,
-    utilityCluster,
-  ] = await Promise.all([
-    loadGLB(noodleBarUrl),
-    loadGLB(towerUrl),
-    loadGLB(trolleyUrl),
-    loadGLB(scooterUrl),
-    loadGLB(humanUrl),
-    loadGLB(roseShrineUrl),
-    loadGLB(taxiSpinnerUrl),
-    loadGLB(biplaneUrl),
-    loadGLB(streetKioskUrl),
-    loadGLB(hiveTenementUrl),
-    loadGLB(pipeGantryUrl),
-    loadGLB(utilityClusterUrl),
-  ]);
+  if (cachedBlenderAssetsPromise) return cachedBlenderAssetsPromise;
 
-  // Compact multi-node Blender GLBs by material once at load time (e.g. 361-node tower -> 10 meshes!)
-  noodleBar.scene = compactStaticGltfScene(noodleBar.scene, 'noodle-bar');
-  tower.scene = compactStaticGltfScene(tower.scene, 'neo-tokyo-tower');
-  trolley.scene = compactStaticGltfScene(trolley.scene, 'electro-trolley');
-  scooter.scene = compactStaticGltfScene(scooter.scene, 'cyber-scooter');
-  roseShrine.scene = compactStaticGltfScene(roseShrine.scene, 'b612-rose-shrine');
-  taxiSpinner.scene = compactStaticGltfScene(taxiSpinner.scene, 'cyber-taxi-spinner');
-  streetKiosk.scene = compactStaticGltfScene(streetKiosk.scene, 'cyber-street-kiosk');
-  hiveTenement.scene = compactStaticGltfScene(hiveTenement.scene, 'hive-tenement-block');
-  pipeGantry.scene = compactStaticGltfScene(pipeGantry.scene, 'underhive-pipe-gantry');
-  utilityCluster.scene = compactStaticGltfScene(utilityCluster.scene, 'cyber-utility-cluster');
-  biplane.scene = compactArticulatedGltfScene(biplane.scene, ['Propeller']);
-  human.scene = compactArticulatedGltfScene(human.scene, ['Head', 'Torso', 'ArmL', 'ArmR', 'LegL', 'LegR']);
+  cachedBlenderAssetsPromise = (async () => {
+    const [
+      noodleBar,
+      tower,
+      trolley,
+      scooter,
+      human,
+      roseShrine,
+      taxiSpinner,
+      biplane,
+      streetKiosk,
+      hiveTenement,
+      pipeGantry,
+      utilityCluster,
+    ] = await Promise.all([
+      loadGLB(noodleBarUrl),
+      loadGLB(towerUrl),
+      loadGLB(trolleyUrl),
+      loadGLB(scooterUrl),
+      loadGLB(humanUrl),
+      loadGLB(roseShrineUrl),
+      loadGLB(taxiSpinnerUrl),
+      loadGLB(biplaneUrl),
+      loadGLB(streetKioskUrl),
+      loadGLB(hiveTenementUrl),
+      loadGLB(pipeGantryUrl),
+      loadGLB(utilityClusterUrl),
+    ]);
 
-  return {
-    noodleBar,
-    tower,
-    trolley,
-    scooter,
-    human,
-    roseShrine,
-    taxiSpinner,
-    biplane,
-    streetKiosk,
-    hiveTenement,
-    pipeGantry,
-    utilityCluster,
-  };
+    // Compact static Blender GLBs with vertex-color material folding (10 mats -> 2-3 draw calls per GLB!)
+    noodleBar.scene = compactStaticGltfScene(noodleBar.scene, 'noodle-bar', { foldVertexColors: true, envMapIntensity: 1.6 });
+    tower.scene = compactStaticGltfScene(tower.scene, 'neo-tokyo-tower', { foldVertexColors: true, envMapIntensity: 1.35 });
+    await breathe();
+    trolley.scene = compactStaticGltfScene(trolley.scene, 'electro-trolley', { foldVertexColors: true, envMapIntensity: 1.5 });
+    // Keep scooter & taxiSpinner material names intact so ScooterBody/Accent & SpinnerBody/Accent tint cleanly
+    scooter.scene = compactStaticGltfScene(scooter.scene, 'cyber-scooter');
+    roseShrine.scene = compactStaticGltfScene(roseShrine.scene, 'b612-rose-shrine', { foldVertexColors: true, envMapIntensity: 1.55 });
+    taxiSpinner.scene = compactStaticGltfScene(taxiSpinner.scene, 'cyber-taxi-spinner');
+    await breathe();
+    streetKiosk.scene = compactStaticGltfScene(streetKiosk.scene, 'cyber-street-kiosk', { foldVertexColors: true, envMapIntensity: 1.35 });
+    hiveTenement.scene = compactStaticGltfScene(hiveTenement.scene, 'hive-tenement-block', { foldVertexColors: true, envMapIntensity: 1.3 });
+    pipeGantry.scene = compactStaticGltfScene(pipeGantry.scene, 'underhive-pipe-gantry', { foldVertexColors: true, envMapIntensity: 1.25 });
+    utilityCluster.scene = compactStaticGltfScene(utilityCluster.scene, 'cyber-utility-cluster', { foldVertexColors: true, envMapIntensity: 1.3 });
+    await breathe();
+    biplane.scene = compactArticulatedGltfScene(biplane.scene, ['Propeller']);
+    human.scene = compactArticulatedGltfScene(human.scene, ['Head', 'Torso', 'ArmL', 'ArmR', 'LegL', 'LegR']);
+
+    return {
+      noodleBar,
+      tower,
+      trolley,
+      scooter,
+      human,
+      roseShrine,
+      taxiSpinner,
+      biplane,
+      streetKiosk,
+      hiveTenement,
+      pipeGantry,
+      utilityCluster,
+    };
+  })();
+
+  try {
+    return await cachedBlenderAssetsPromise;
+  } catch (err) {
+    cachedBlenderAssetsPromise = null;
+    throw err;
+  }
 }
 
-export function disposeBlenderAssets(pack: BlenderAssetPack): void {
-  disposeObject(pack.noodleBar.scene);
-  disposeObject(pack.tower.scene);
-  disposeObject(pack.trolley.scene);
-  disposeObject(pack.scooter.scene);
-  disposeObject(pack.human.scene);
-  disposeObject(pack.roseShrine.scene);
-  disposeObject(pack.taxiSpinner.scene);
-  disposeObject(pack.biplane.scene);
-  disposeObject(pack.streetKiosk.scene);
-  disposeObject(pack.hiveTenement.scene);
-  disposeObject(pack.pipeGantry.scene);
-  disposeObject(pack.utilityCluster.scene);
+export function disposeBlenderAssets(_pack: BlenderAssetPack): void {
+  // Module-cached compacted GLB templates stay shared across mounts (preview + active + re-entry).
+  void disposeObject;
 }
 
 export interface ResourceBag {
@@ -421,11 +432,13 @@ export async function buildNeoTokyoCorner(
   streetMat: THREE.MeshBasicNodeMaterial,
   perf: IPhonePerformanceProfile = DESKTOP_ROOM_PROFILE,
   pbr?: CityPbrMaterialPack,
+  signAtlas?: SignAtlasHandle,
+  gltfCollector?: GltfInstanceCollector,
 ): Promise<CityBuildResult> {
   const rand = seededRandom(204911);
   const solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] } = { boxes: [], cylinders: [] };
 
-  // Resolution-scaled neon sign helper so iPhone Safari saves 75% CanvasTexture VRAM while staying razor-sharp
+  // Resolution-scaled neon sign fallback (used only if signAtlas is not provided)
   const createScaledSign = (
     w: number,
     h: number,
@@ -475,19 +488,8 @@ export async function buildNeoTokyoCorner(
   floorMesh.updateMatrix();
   root.add(floorMesh);
 
-  // Moody Local Blade Runner PointLights (capped at 3 max so MacBook/mobile PBR shaders stay 60 FPS!)
-  const noodleWarmLight = new THREE.PointLight('#ff8c38', perf.isIPhone ? 22 : 20, 24, 1.5);
-  noodleWarmLight.position.set(NOODLE_BAR_POS.x + 2.4, 2.7, NOODLE_BAR_POS.z);
-  const crosswalkSodium = new THREE.PointLight('#ffa95c', perf.isIPhone ? 18 : 17, 28, 1.4);
-  crosswalkSodium.position.set(0, 6.2, 0);
-  const streetLights: THREE.PointLight[] = [noodleWarmLight, crosswalkSodium];
-  root.add(noodleWarmLight, crosswalkSodium);
-  if (perf.pointLightCount >= 5) {
-    const opticsCyanLight = new THREE.PointLight('#14b8a6', 14, 24, 1.45);
-    opticsCyanLight.position.set(BUS_STOP_POS.x, 2.8, BUS_STOP_POS.z + 1.2);
-    streetLights.push(opticsCyanLight);
-    root.add(opticsCyanLight);
-  }
+  // Lighting is managed by the unified 3-PointLight Zone Rig in index.ts (zero redundant PointLights!)
+  const streetLights: THREE.PointLight[] = [];
 
   const darkSteelMat = pbr ? pbr.steel : res.mat(new THREE.MeshStandardMaterial({ color: '#1b2232', roughness: 0.36, metalness: 0.78, envMapIntensity: 1.4 }));
   const concreteMat = pbr ? pbr.concrete : res.mat(new THREE.MeshStandardMaterial({ color: '#222838', roughness: 0.78, envMapIntensity: 1.1 }));
@@ -504,15 +506,13 @@ export async function buildNeoTokyoCorner(
   const amberNeonMat = res.mat(new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#d97706', emissiveIntensity: 1.9 }));
   const emeraldNeonMat = res.mat(new THREE.MeshStandardMaterial({ color: '#6ee7b7', emissive: '#047857', emissiveIntensity: 1.7 }));
 
+  // Collect all steam emitter coordinates into 1 single 100% GPU-animated InstancedMesh (0 ms CPU!)
   const steamPuffs: CityBuildResult['steamPuffs'] = [];
-  const steamGeo = res.geo(new THREE.SphereGeometry(0.13, perf.isIPhone ? 6 : 8, perf.isIPhone ? 5 : 6));
-  const steamMat = res.mat(new THREE.MeshBasicMaterial({ color: '#f1f5f9', transparent: true, opacity: 0.24, depthWrite: false }));
-  const addSteamEmitter = (parent: THREE.Object3D, bx: number, by: number, bz: number, count = 4, speed = 0.55) => {
-    const scaledCount = Math.max(1, Math.round(count * perf.steamScale));
+  const gpuSteamSeeds: Array<[number, number, number, number]> = [];
+  const addSteamEmitter = (worldX: number, worldY: number, worldZ: number, count = 4) => {
+    const scaledCount = Math.max(2, Math.round(count * (perf.isIPhone ? 0.65 : 1.1)));
     for (let i = 0; i < scaledCount; i++) {
-      const m = new THREE.Mesh(steamGeo, steamMat);
-      parent.add(m);
-      steamPuffs.push({ mesh: m, baseX: bx, baseY: by, baseZ: bz, phase: i / scaledCount + rand() * 0.2, speed });
+      gpuSteamSeeds.push([worldX, worldY, worldZ, i / scaledCount + rand() * 0.2]);
     }
   };
 
@@ -540,47 +540,92 @@ export async function buildNeoTokyoCorner(
   enhancePbrSheen(noodleModel, 1.65);
   noodleGroup.add(noodleModel);
 
-  // Dual glowing Blade Runner WHITE DRAGON neon signboards mounted cleanly on the Blender sign frame
-  const noodleSignTex = res.tex(createNeonSign(512, 192, '#14080e', '#f43f5e', [
-    { text: '龍 麺   WHITE DRAGON', color: '#fb7185', size: 42, y: 66 },
-    { text: 'NOODLE BAR • TWO! TWO! FOUR!', color: '#fde047', size: 22, y: 132 },
-  ]));
-  const noodleSignMat = res.mat(new THREE.MeshBasicMaterial({ map: noodleSignTex }));
-  const noodleSignEast = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(5.0, 1.65)), noodleSignMat);
-  noodleSignEast.position.set(3.76, 4.15, 0);
-  noodleSignEast.rotation.y = Math.PI / 2;
-  const noodleSignSouth = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.2, 1.45)), noodleSignMat);
-  noodleSignSouth.position.set(0.65, 4.18, 3.88);
-  // Warm illuminated Japanese wall menu board mounted flush on the South concrete wall
-  const menuWallTex = res.tex(createNeonSign(256, 320, '#140c08', '#f59e0b', [
-    { text: '本日メニュー', color: '#fde047', size: 28, y: 48 },
-    { text: '特製味噌 ¥880', color: '#fb7185', size: 26, y: 112 },
-    { text: '黒ニンニク ¥920', color: '#f8fafc', size: 24, y: 168 },
-    { text: '合成豚骨 ¥960', color: '#f8fafc', size: 24, y: 222 },
-    { text: 'OPEN 24H', color: '#22d3ee', size: 22, y: 278 },
-  ]));
-  const menuWallMesh = new THREE.Mesh(
-    res.geo(new THREE.PlaneGeometry(1.18, 1.48)),
-    res.mat(new THREE.MeshBasicMaterial({ map: menuWallTex })),
-  );
-  menuWallMesh.position.set(-0.55, 1.82, 3.86);
-  // Illuminated kitchen back-wall menu calligraphy strip behind Chef Kenta
-  const kitchenMenuTex = res.tex(createNeonSign(512, 128, '#26140a', '#fbbf24', [
-    { text: '龍麺 • 味噌 • 醤油 • 塩 • 辛味 • 餃子 • 清酒', color: '#fef3c7', size: 28, y: 66 },
-  ]));
-  const kitchenMenuMesh = new THREE.Mesh(
-    res.geo(new THREE.PlaneGeometry(5.2, 0.72)),
-    res.mat(new THREE.MeshBasicMaterial({ map: kitchenMenuTex })),
-  );
-  kitchenMenuMesh.position.set(0.02, 2.02, 0);
-  kitchenMenuMesh.rotation.y = Math.PI / 2;
-  noodleGroup.add(noodleSignEast, noodleSignSouth, menuWallMesh, kitchenMenuMesh);
+  // Dual glowing Blade Runner WHITE DRAGON neon signboards (atlas-packed, dynamic schedule tint!)
+  let noodleSignMat: THREE.MeshBasicMaterial;
+  if (signAtlas) {
+    noodleSignMat = signAtlas.createIsolatedMaterial();
+    const nRect = signAtlas.registerSign({
+      width: 512,
+      height: 192,
+      bg: '#14080e',
+      border: '#f43f5e',
+      accent: '#fb7185',
+      style: 'neon-marquee',
+      icon: 'dragon',
+      lines: [
+        { text: '龍 麺   WHITE DRAGON', color: '#fb7185', size: 40, y: 66 },
+        { text: 'NOODLE BAR • TWO! TWO! FOUR!', color: '#fde047', size: 22, y: 134 },
+      ],
+    });
+    const noodleSignEast = new THREE.Mesh(signAtlas.createPlaneGeometry(nRect, 5.0, 1.65, { emissive: 1.35 }), noodleSignMat);
+    noodleSignEast.position.set(3.76, 4.15, 0);
+    noodleSignEast.rotation.y = Math.PI / 2;
+    const noodleSignSouth = new THREE.Mesh(signAtlas.createPlaneGeometry(nRect, 4.2, 1.45, { emissive: 1.35 }), noodleSignMat);
+    noodleSignSouth.position.set(0.65, 4.18, 3.88);
+    noodleGroup.add(noodleSignEast, noodleSignSouth);
 
-  // Rising atmospheric steam billowing from the Blender copper stockpots & counter ramen bowls!
-  addSteamEmitter(noodleGroup, 0.95, 1.46, -0.4, 5, 0.72);
-  addSteamEmitter(noodleGroup, 0.95, 1.46, 0.7, 4, 0.65);
+    signAtlas.addSignMesh(noodleGroup, {
+      width: 256,
+      height: 320,
+      bg: '#140c08',
+      border: '#f59e0b',
+      accent: '#fde047',
+      style: 'menu-board',
+      icon: 'ramen',
+      lines: [
+        { text: '本日メニュー', color: '#fde047', size: 28, y: 48 },
+        { text: '特製味噌 ¥880', color: '#fb7185', size: 25, y: 112 },
+        { text: '黒ニンニク ¥920', color: '#f8fafc', size: 23, y: 168 },
+        { text: '合成豚骨 ¥960', color: '#f8fafc', size: 23, y: 222 },
+        { text: 'OPEN 24H', color: '#22d3ee', size: 22, y: 278 },
+      ],
+    }, { worldW: 1.18, worldH: 1.48, x: -0.55, y: 1.82, z: 3.86, emissive: 1.15, flickerAmt: 0.08 });
+
+    signAtlas.addSignMesh(noodleGroup, {
+      width: 512,
+      height: 128,
+      bg: '#26140a',
+      border: '#fbbf24',
+      accent: '#fde047',
+      style: 'menu-board',
+      lines: [
+        { text: '龍麺 • 味噌 • 醤油 • 塩 • 辛味 • 餃子 • 清酒', color: '#fef3c7', size: 28, y: 66 },
+      ],
+    }, { worldW: 5.2, worldH: 0.72, x: 0.02, y: 2.02, z: 0, ry: Math.PI / 2, emissive: 1.1, flickerAmt: 0.05 });
+  } else {
+    const noodleSignTex = res.tex(createNeonSign(512, 192, '#14080e', '#f43f5e', [
+      { text: '龍 麺   WHITE DRAGON', color: '#fb7185', size: 42, y: 66 },
+      { text: 'NOODLE BAR • TWO! TWO! FOUR!', color: '#fde047', size: 22, y: 132 },
+    ]));
+    noodleSignMat = res.mat(new THREE.MeshBasicMaterial({ map: noodleSignTex }));
+    const noodleSignEast = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(5.0, 1.65)), noodleSignMat);
+    noodleSignEast.position.set(3.76, 4.15, 0);
+    noodleSignEast.rotation.y = Math.PI / 2;
+    const noodleSignSouth = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.2, 1.45)), noodleSignMat);
+    noodleSignSouth.position.set(0.65, 4.18, 3.88);
+    const menuWallTex = res.tex(createNeonSign(256, 320, '#140c08', '#f59e0b', [
+      { text: '本日メニュー', color: '#fde047', size: 28, y: 48 },
+      { text: '特製味噌 ¥880', color: '#fb7185', size: 26, y: 112 },
+      { text: '黒ニンニク ¥920', color: '#f8fafc', size: 24, y: 168 },
+      { text: '合成豚骨 ¥960', color: '#f8fafc', size: 24, y: 222 },
+      { text: 'OPEN 24H', color: '#22d3ee', size: 22, y: 278 },
+    ]));
+    const menuWallMesh = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.18, 1.48)), res.mat(new THREE.MeshBasicMaterial({ map: menuWallTex })));
+    menuWallMesh.position.set(-0.55, 1.82, 3.86);
+    const kitchenMenuTex = res.tex(createNeonSign(512, 128, '#26140a', '#fbbf24', [
+      { text: '龍麺 • 味噌 • 醤油 • 塩 • 辛味 • 餃子 • 清酒', color: '#fef3c7', size: 28, y: 66 },
+    ]));
+    const kitchenMenuMesh = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(5.2, 0.72)), res.mat(new THREE.MeshBasicMaterial({ map: kitchenMenuTex })));
+    kitchenMenuMesh.position.set(0.02, 2.02, 0);
+    kitchenMenuMesh.rotation.y = Math.PI / 2;
+    noodleGroup.add(noodleSignEast, noodleSignSouth, menuWallMesh, kitchenMenuMesh);
+  }
+
+  // Rising atmospheric steam billowing from the Blender copper stockpots & counter ramen bowls (GPU instanced!)
+  addSteamEmitter(NOODLE_BAR_POS.x + 0.95, noodleY + 1.46, NOODLE_BAR_POS.z - 0.4, 5);
+  addSteamEmitter(NOODLE_BAR_POS.x + 0.95, noodleY + 1.46, NOODLE_BAR_POS.z + 0.7, 4);
   for (const sy of [-1.56, 0.52, 1.56]) {
-    addSteamEmitter(noodleGroup, 1.98, 1.28, sy, 3, 0.58);
+    addSteamEmitter(NOODLE_BAR_POS.x + 1.98, noodleY + 1.28, NOODLE_BAR_POS.z + sy, 3);
   }
 
   // Interactive Player Noodle Bowl (appears when you step up to order!)
@@ -695,15 +740,33 @@ export async function buildNeoTokyoCorner(
   opticsAwning.rotation.z = 0.14;
   opticsGroup.add(opticsAwning);
 
-  const opticsSignTex = res.tex(createScaledSign(512, 192, '#04141f', '#22d3ee', [
-    { text: '黒目義体  KURO OPTICS', color: '#22d3ee', size: 40, y: 66 },
-    { text: 'WALK IN • CYBER-EYES • BIO-MOD', color: '#5eead4', size: 22, y: 132 },
-  ]));
-  const opticsSignMat = res.mat(new THREE.MeshBasicMaterial({ map: opticsSignTex }));
-  const opticsSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.4, 1.5)), opticsSignMat);
-  opticsSign.position.set(-3.12, 4.05, 0);
-  opticsSign.rotation.y = -Math.PI / 2;
-  opticsGroup.add(opticsSign);
+  let opticsSignMat: THREE.MeshBasicMaterial;
+  if (signAtlas) {
+    opticsSignMat = signAtlas.createIsolatedMaterial();
+    signAtlas.addSignMesh(opticsGroup, {
+      width: 512,
+      height: 192,
+      bg: '#04141f',
+      border: '#22d3ee',
+      accent: '#5eead4',
+      style: 'neon-marquee',
+      icon: 'eye',
+      lines: [
+        { text: '黒目義体  KURO OPTICS', color: '#22d3ee', size: 38, y: 66 },
+        { text: 'WALK IN • CYBER-EYES • BIO-MOD', color: '#5eead4', size: 22, y: 134 },
+      ],
+    }, { worldW: 4.4, worldH: 1.5, x: -3.12, y: 4.05, z: 0, ry: -Math.PI / 2, materialOverride: opticsSignMat });
+  } else {
+    const opticsSignTex = res.tex(createScaledSign(512, 192, '#04141f', '#22d3ee', [
+      { text: '黒目義体  KURO OPTICS', color: '#22d3ee', size: 40, y: 66 },
+      { text: 'WALK IN • CYBER-EYES • BIO-MOD', color: '#5eead4', size: 22, y: 132 },
+    ]));
+    opticsSignMat = res.mat(new THREE.MeshBasicMaterial({ map: opticsSignTex }));
+    const opticsSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.4, 1.5)), opticsSignMat);
+    opticsSign.position.set(-3.12, 4.05, 0);
+    opticsSign.rotation.y = -Math.PI / 2;
+    opticsGroup.add(opticsSign);
+  }
 
   const holoOptics: THREE.Group[] = [];
   for (let i = 0; i < 3; i++) {
@@ -771,15 +834,33 @@ export async function buildNeoTokyoCorner(
   analogAwning.rotation.z = -0.12;
   analogGroup.add(analogAwning);
 
-  const analogSignTex = res.tex(createScaledSign(512, 192, '#160921', '#f472b6', [
-    { text: '磁気幽霊  ANALOG GHOST', color: '#f472b6', size: 38, y: 66 },
-    { text: 'WALK IN • CASSETTES • CRT SHRINE', color: '#38bdf8', size: 22, y: 132 },
-  ]));
-  const analogSignMat = res.mat(new THREE.MeshBasicMaterial({ map: analogSignTex }));
-  const analogSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.4, 1.5)), analogSignMat);
-  analogSign.position.set(3.08, 3.95, 0);
-  analogSign.rotation.y = Math.PI / 2;
-  analogGroup.add(analogSign);
+  let analogSignMat: THREE.MeshBasicMaterial;
+  if (signAtlas) {
+    analogSignMat = signAtlas.createIsolatedMaterial();
+    signAtlas.addSignMesh(analogGroup, {
+      width: 512,
+      height: 192,
+      bg: '#160921',
+      border: '#f472b6',
+      accent: '#38bdf8',
+      style: 'neon-marquee',
+      icon: 'cassette',
+      lines: [
+        { text: '磁気幽霊  ANALOG GHOST', color: '#f472b6', size: 36, y: 66 },
+        { text: 'WALK IN • CASSETTES • CRT SHRINE', color: '#38bdf8', size: 22, y: 134 },
+      ],
+    }, { worldW: 4.4, worldH: 1.5, x: 3.08, y: 3.95, z: 0, ry: Math.PI / 2, materialOverride: analogSignMat });
+  } else {
+    const analogSignTex = res.tex(createScaledSign(512, 192, '#160921', '#f472b6', [
+      { text: '磁気幽霊  ANALOG GHOST', color: '#f472b6', size: 38, y: 66 },
+      { text: 'WALK IN • CASSETTES • CRT SHRINE', color: '#38bdf8', size: 22, y: 132 },
+    ]));
+    analogSignMat = res.mat(new THREE.MeshBasicMaterial({ map: analogSignTex }));
+    const analogSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.4, 1.5)), analogSignMat);
+    analogSign.position.set(3.08, 3.95, 0);
+    analogSign.rotation.y = Math.PI / 2;
+    analogGroup.add(analogSign);
+  }
 
   const crtTextures = createCrtTextures();
   crtTextures.forEach(t => res.tex(t));
@@ -860,15 +941,33 @@ export async function buildNeoTokyoCorner(
   conbiniStripe.position.set(-4.45, 3.08, 0);
   conbiniGroup.add(conbiniAwning, conbiniStripe);
 
-  const conbiniSignTex = res.tex(createScaledSign(512, 192, '#141108', '#fbbf24', [
-    { text: '月光マート  GEKKO 24H', color: '#fde047', size: 40, y: 66 },
-    { text: 'WALK IN • MATCHA • SYNTH-SNACKS', color: '#5eead4', size: 22, y: 132 },
-  ]));
-  const conbiniSignMat = res.mat(new THREE.MeshBasicMaterial({ map: conbiniSignTex }));
-  const conbiniSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.6, 1.5)), conbiniSignMat);
-  conbiniSign.position.set(-2.98, 3.92, 0);
-  conbiniSign.rotation.y = -Math.PI / 2;
-  conbiniGroup.add(conbiniSign);
+  let conbiniSignMat: THREE.MeshBasicMaterial;
+  if (signAtlas) {
+    conbiniSignMat = signAtlas.createIsolatedMaterial();
+    signAtlas.addSignMesh(conbiniGroup, {
+      width: 512,
+      height: 192,
+      bg: '#141108',
+      border: '#fbbf24',
+      accent: '#fde047',
+      style: 'neon-marquee',
+      icon: 'lantern',
+      lines: [
+        { text: '月光マート  GEKKO 24H', color: '#fde047', size: 38, y: 66 },
+        { text: 'WALK IN • MATCHA • SYNTH-SNACKS', color: '#5eead4', size: 22, y: 134 },
+      ],
+    }, { worldW: 4.6, worldH: 1.5, x: -2.98, y: 3.92, z: 0, ry: -Math.PI / 2, materialOverride: conbiniSignMat });
+  } else {
+    const conbiniSignTex = res.tex(createScaledSign(512, 192, '#141108', '#fbbf24', [
+      { text: '月光マート  GEKKO 24H', color: '#fde047', size: 40, y: 66 },
+      { text: 'WALK IN • MATCHA • SYNTH-SNACKS', color: '#5eead4', size: 22, y: 132 },
+    ]));
+    conbiniSignMat = res.mat(new THREE.MeshBasicMaterial({ map: conbiniSignTex }));
+    const conbiniSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(4.6, 1.5)), conbiniSignMat);
+    conbiniSign.position.set(-2.98, 3.92, 0);
+    conbiniSign.rotation.y = -Math.PI / 2;
+    conbiniGroup.add(conbiniSign);
+  }
 
   const vendingDrinkHolos: THREE.Group[] = [];
   const vSpecs = [
@@ -882,13 +981,28 @@ export async function buildNeoTokyoCorner(
     vg.position.set(2.75, 0, v.dz);
     const body = new THREE.Mesh(res.geo(new THREE.BoxGeometry(1.05, 2.35, 1.48)), darkSteelMat);
     body.position.y = 1.18;
-    const screen = new THREE.Mesh(
-      res.geo(new THREE.PlaneGeometry(1.26, 1.56)),
-      res.mat(new THREE.MeshBasicMaterial({ map: res.tex(createVendingTex(v.title, v.head, v.cans)) })),
-    );
-    screen.position.set(-0.535, 1.42, 0);
-    screen.rotation.y = -Math.PI / 2;
-    vg.add(body, screen);
+    vg.add(body);
+    if (signAtlas) {
+      signAtlas.addSignMesh(vg, {
+        width: 256,
+        height: 384,
+        bg: '#0f172a',
+        border: v.glow,
+        accent: v.glow,
+        style: 'vending',
+        vendingTitle: v.title,
+        vendingHeader: v.head,
+        vendingCans: v.cans,
+      }, { worldW: 1.26, worldH: 1.56, x: -0.535, y: 1.42, z: 0, ry: -Math.PI / 2, emissive: 1.2, flickerAmt: 0.08 });
+    } else {
+      const screen = new THREE.Mesh(
+        res.geo(new THREE.PlaneGeometry(1.26, 1.56)),
+        res.mat(new THREE.MeshBasicMaterial({ map: res.tex(createVendingTex(v.title, v.head, v.cans)) })),
+      );
+      screen.position.set(-0.535, 1.42, 0);
+      screen.rotation.y = -Math.PI / 2;
+      vg.add(screen);
+    }
 
     const holo = new THREE.Group();
     const hMat = res.mat(new THREE.MeshBasicMaterial({ color: v.glow, transparent: true, opacity: 0.86, blending: THREE.AdditiveBlending }));
@@ -939,15 +1053,16 @@ export async function buildNeoTokyoCorner(
     depthWrite: false,
   }));
 
+  // Keep trolley hull opaque PBR (zero alpha-blended PBR overdraw!) and fold solid colors into 4 draw calls!
   const makeTMat = (spec: THREE.MeshStandardMaterialParameters) => {
-    const m = res.mat(new THREE.MeshStandardMaterial({ ...spec, transparent: true, envMapIntensity: 1.55 }));
+    const m = res.mat(new THREE.MeshStandardMaterial({ ...spec, envMapIntensity: 1.55 }));
     tSolidMats.push(m);
     return m;
   };
   const tHullMat = makeTMat({ color: '#1b2338', roughness: 0.34, metalness: 0.78 });
   const tFloorMat = makeTMat({ color: '#2b2421', roughness: 0.68, metalness: 0.2 });
   const tSeatMat = makeTMat({ color: '#9f1239', roughness: 0.48, metalness: 0.08 });
-  const tGlassMat = makeTMat({ color: '#7dd3fc', roughness: 0.1, opacity: 0.26, side: THREE.DoubleSide });
+  const tGlassMat = makeTMat({ color: '#7dd3fc', roughness: 0.1, transparent: true, opacity: 0.26, side: THREE.DoubleSide });
   const tCyanMat = makeTMat({ color: '#a5f3fc', emissive: '#22d3ee', emissiveIntensity: 2.2 });
   const tPinkMat = makeTMat({ color: '#fbcfe8', emissive: '#f43f5e', emissiveIntensity: 2.1 });
   const tWarmMat = makeTMat({ color: '#fef3c7', emissive: '#fbbf24', emissiveIntensity: 1.9 });
@@ -1035,7 +1150,10 @@ export async function buildNeoTokyoCorner(
   doorRight.add(drGlass, drTrim);
 
   trolleySolid.add(doorLeft, doorRight);
-  mergeStaticMeshesInGroup(trolleySolid, res, { skipObjects: new Set<THREE.Object3D>([doorLeft, doorRight]) });
+  mergeStaticMeshesInGroup(trolleySolid, res, {
+    skipObjects: new Set<THREE.Object3D>([doorLeft, doorRight]),
+    foldSolidColors: true,
+  });
   mergeStaticMeshesInGroup(trolleyWire, res);
   trolleyGroup.add(trolleySolid, trolleyWire);
 
@@ -1071,11 +1189,9 @@ export async function buildNeoTokyoCorner(
     sparkMesh,
     applyDissolve(f: DissolveFactors) {
       trolleyGroup.visible = f.visible;
-      trolleySolid.visible = f.solidOpacity > 0.02;
-      for (const m of tSolidMats) {
-        m.opacity = m === tGlassMat ? f.solidOpacity * 0.26 : f.solidOpacity;
-      }
-      trolleyWire.visible = f.wireOpacity > 0.02;
+      trolleySolid.visible = f.solidOpacity > 0.3;
+      tGlassMat.opacity = f.solidOpacity * 0.26;
+      trolleyWire.visible = f.wireOpacity > 0.04;
       tWireMat.opacity = f.wireOpacity;
       tBeamMat.opacity = f.solidOpacity * 0.24;
     },
@@ -1114,34 +1230,79 @@ export async function buildNeoTokyoCorner(
     if (t.vSign) {
       const [kanji, c1, c2] = t.vSign;
       const signX = t.x + (t.x < 0 ? 6.6 : -6.6);
-      const vTex = res.tex(createScaledSign(160, 448, '#090b16', c1, [
-        { text: kanji[0] || '電', color: c1, size: 78, y: 115 },
-        { text: kanji[1] || '脳', color: c2, size: 78, y: 235 },
-        { text: 'S-09', color: '#ffffff', size: 36, y: 365 },
-      ]));
-      const vMesh = new THREE.Mesh(
-        res.geo(new THREE.BoxGeometry(0.24, 6.2, 2.0)),
-        res.mat(new THREE.MeshBasicMaterial({ map: vTex })),
-      );
-      vMesh.position.set(signX, 9.8, t.z + (t.z < 0 ? 3.5 : -3.5));
-      root.add(vMesh);
+      const signZ = t.z + (t.z < 0 ? 3.5 : -3.5);
+      if (signAtlas) {
+        const housing = new THREE.Mesh(res.geo(new THREE.BoxGeometry(0.24, 6.2, 2.0)), darkSteelMat);
+        housing.position.set(signX, 9.8, signZ);
+        root.add(housing);
+        const kDesign = {
+          width: 160,
+          height: 448,
+          bg: '#090b16',
+          border: c1,
+          accent: c2,
+          style: 'kanban-vertical' as const,
+          lines: [
+            { text: kanji[0] || '電', color: c1, size: 78, y: 115 },
+            { text: kanji[1] || '脳', color: c2, size: 78, y: 235 },
+            { text: 'S-09', color: '#ffffff', size: 36, y: 365 },
+          ],
+        };
+        const kRect = signAtlas.registerSign(kDesign);
+        signAtlas.addSignQuad(root, kRect, { worldW: 1.96, worldH: 6.1, x: signX + 0.14, y: 9.8, z: signZ, ry: Math.PI / 2, emissive: 1.35, flickerAmt: 0.3 });
+        signAtlas.addSignQuad(root, kRect, { worldW: 1.96, worldH: 6.1, x: signX - 0.14, y: 9.8, z: signZ, ry: -Math.PI / 2, emissive: 1.35, flickerAmt: 0.3 });
+      } else {
+        const vTex = res.tex(createScaledSign(160, 448, '#090b16', c1, [
+          { text: kanji[0] || '電', color: c1, size: 78, y: 115 },
+          { text: kanji[1] || '脳', color: c2, size: 78, y: 235 },
+          { text: 'S-09', color: '#ffffff', size: 36, y: 365 },
+        ]));
+        const vMesh = new THREE.Mesh(
+          res.geo(new THREE.BoxGeometry(0.24, 6.2, 2.0)),
+          res.mat(new THREE.MeshBasicMaterial({ map: vTex })),
+        );
+        vMesh.position.set(signX, 9.8, signZ);
+        root.add(vMesh);
+      }
     }
   }
-  root.add(buildInstancedGltfGroup(assets.tower.scene, heroTowerTransforms, 'hero-neo-tokyo-towers', 1.35));
+  if (gltfCollector) {
+    gltfCollector.tower.push(...heroTowerTransforms);
+  } else {
+    root.add(buildInstancedGltfGroup(assets.tower.scene, heroTowerTransforms, 'hero-neo-tokyo-towers', 1.35));
+  }
 
   // Towering Blade Runner holographic sky-billboards overhanging the corner
-  const skyBillTexA = res.tex(createScaledSign(512, 256, '#05101f', '#22d3ee', [
-    { text: 'OFF-WORLD COLONIES', color: '#22d3ee', size: 38, y: 80 },
-    { text: 'A NEW LIFE AWAITS • SECTOR 09', color: '#f472b6', size: 22, y: 152 },
-    { text: 'ALL THOSE MOMENTS...', color: '#94a3b8', size: 18, y: 208 },
-  ]));
-  const holoBillA = new THREE.Mesh(
-    res.geo(new THREE.PlaneGeometry(11.5, 5.4)),
-    res.mat(new THREE.MeshBasicMaterial({ map: skyBillTexA, transparent: true, opacity: 0.74, side: THREE.DoubleSide })),
-  );
-  holoBillA.position.set(-10.8, 13.8, -8.5);
-  holoBillA.rotation.y = Math.PI * 0.35;
-  root.add(holoBillA);
+  if (signAtlas) {
+    const billMat = signAtlas.createIsolatedMaterial({ transparent: true, opacity: 0.82, doubleSide: true });
+    signAtlas.addSignMesh(root, {
+      width: 512,
+      height: 256,
+      bg: '#05101f',
+      border: '#22d3ee',
+      accent: '#f472b6',
+      style: 'neon-marquee',
+      icon: 'asteroid',
+      lines: [
+        { text: 'OFF-WORLD COLONIES', color: '#22d3ee', size: 36, y: 78 },
+        { text: 'A NEW LIFE AWAITS • SECTOR 09', color: '#f472b6', size: 22, y: 150 },
+        { text: 'ALL THOSE MOMENTS...', color: '#94a3b8', size: 18, y: 208 },
+      ],
+    }, { worldW: 11.5, worldH: 5.4, x: -10.8, y: 13.8, z: -8.5, ry: Math.PI * 0.35, materialOverride: billMat });
+  } else {
+    const skyBillTexA = res.tex(createScaledSign(512, 256, '#05101f', '#22d3ee', [
+      { text: 'OFF-WORLD COLONIES', color: '#22d3ee', size: 38, y: 80 },
+      { text: 'A NEW LIFE AWAITS • SECTOR 09', color: '#f472b6', size: 22, y: 152 },
+      { text: 'ALL THOSE MOMENTS...', color: '#94a3b8', size: 18, y: 208 },
+    ]));
+    const holoBillA = new THREE.Mesh(
+      res.geo(new THREE.PlaneGeometry(11.5, 5.4)),
+      res.mat(new THREE.MeshBasicMaterial({ map: skyBillTexA, transparent: true, opacity: 0.74, side: THREE.DoubleSide })),
+    );
+    holoBillA.position.set(-10.8, 13.8, -8.5);
+    holoBillA.rotation.y = Math.PI * 0.35;
+    root.add(holoBillA);
+  }
 
   const skyRibbon = new THREE.Mesh(
     res.geo(new THREE.PlaneGeometry(16, 2.2)),
@@ -1164,6 +1325,10 @@ export async function buildNeoTokyoCorner(
     depthWrite: false,
     side: THREE.DoubleSide,
   }));
+  // Share 1 red & 1 green traffic light material across all 4 intersection corners (2 mats instead of 8!)
+  const sharedRedMat = res.mat(new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 1.6 }));
+  const sharedGreenMat = res.mat(new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#10b981', emissiveIntensity: 0.2 }));
+  const sharedLedGeo = res.geo(new THREE.SphereGeometry(0.09, 8, 6));
   for (const [px, pz] of [[-5.0, -6.5], [5.0, -6.5], [-5.0, 6.5], [5.0, 6.5]] as const) {
     const py = stationHeight(px, pz);
     const pole = new THREE.Mesh(poleGeo, darkSteelMat);
@@ -1186,15 +1351,13 @@ export async function buildNeoTokyoCorner(
 
     const sigBox = new THREE.Mesh(res.geo(new THREE.BoxGeometry(0.32, 0.78, 0.32)), darkSteelMat);
     sigBox.position.set(px - Math.sign(px) * 0.35, py + 3.85, pz);
-    const redMat = res.mat(new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 1.6 }));
-    const greenMat = res.mat(new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#10b981', emissiveIntensity: 0.2 }));
-    const redLed = new THREE.Mesh(res.geo(new THREE.SphereGeometry(0.09, 8, 6)), redMat);
+    const redLed = new THREE.Mesh(sharedLedGeo, sharedRedMat);
     redLed.position.set(px - Math.sign(px) * 0.35, py + 4.02, pz + (pz > 0 ? 0.16 : -0.16));
-    const greenLed = new THREE.Mesh(res.geo(new THREE.SphereGeometry(0.09, 8, 6)), greenMat);
+    const greenLed = new THREE.Mesh(sharedLedGeo, sharedGreenMat);
     greenLed.position.set(px - Math.sign(px) * 0.35, py + 3.68, pz + (pz > 0 ? 0.16 : -0.16));
     root.add(sigBox, redLed, greenLed);
-    trafficLights.push({ red: redMat, green: greenMat });
   }
+  trafficLights.push({ red: sharedRedMat, green: sharedGreenMat });
 
   for (const cz of [12, 6, -6, -12]) {
     const pts = [new THREE.Vector3(-12, 7.6, cz), new THREE.Vector3(0, 6.9, cz + 0.6), new THREE.Vector3(12, 7.8, cz)];
@@ -1207,7 +1370,33 @@ export async function buildNeoTokyoCorner(
     const grate = new THREE.Mesh(grateGeo, darkSteelMat);
     grate.position.set(gx, gy + 0.02, gz);
     root.add(grate);
-    addSteamEmitter(root, gx, gy + 0.12, gz, 4, 0.45);
+    addSteamEmitter(gx, gy + 0.12, gz, 4);
+  }
+
+  // Emit 1 single 100% GPU-animated InstancedMesh for ALL billowing noodle bar + street grate steam plumes!
+  if (gpuSteamSeeds.length > 0) {
+    const steamQuad = res.geo(new THREE.PlaneGeometry(0.72, 0.72));
+    const steamArr = new Float32Array(gpuSteamSeeds.length * 4);
+    for (let i = 0; i < gpuSteamSeeds.length; i++) {
+      steamArr[i * 4] = gpuSteamSeeds[i][0];
+      steamArr[i * 4 + 1] = gpuSteamSeeds[i][1];
+      steamArr[i * 4 + 2] = gpuSteamSeeds[i][2];
+      steamArr[i * 4 + 3] = gpuSteamSeeds[i][3];
+    }
+    steamQuad.setAttribute('aSteamData', new THREE.InstancedBufferAttribute(steamArr, 4));
+    const gpuSteamMat = res.mat(createGpuSteamMaterial());
+    const steamInst = new THREE.InstancedMesh(steamQuad, gpuSteamMat, gpuSteamSeeds.length);
+    const idMat = new THREE.Matrix4();
+    const rotY = new THREE.Matrix4();
+    for (let i = 0; i < gpuSteamSeeds.length; i++) {
+      rotY.makeRotationY((i % 6) * (Math.PI / 6));
+      steamInst.setMatrixAt(i, idMat.copy(rotY));
+    }
+    steamInst.instanceMatrix.needsUpdate = true;
+    steamInst.frustumCulled = false;
+    steamInst.matrixAutoUpdate = false;
+    steamInst.updateMatrix();
+    root.add(steamInst);
   }
 
   // 7B. GPU-INSTANCED SCULPTED BLENDER STREET & UNDERHIVE CYBER-KIOSKS (`cyber_street_kiosk.glb`)
@@ -1220,7 +1409,11 @@ export async function buildNeoTokyoCorner(
     { x: 3.55, y: -4.2, z: -9.2, ry: -Math.PI / 2 },
     { x: -3.55, y: -4.2, z: -10.8, ry: Math.PI / 2 },
   ];
-  root.add(buildInstancedGltfGroup(assets.streetKiosk.scene, kioskSpots, 'cyber-street-kiosks', 1.35));
+  if (gltfCollector) {
+    gltfCollector.streetKiosk.push(...kioskSpots);
+  } else {
+    root.add(buildInstancedGltfGroup(assets.streetKiosk.scene, kioskSpots, 'cyber-street-kiosks', 1.35));
+  }
   for (const ks of kioskSpots) {
     solids.boxes.push({
       minX: ks.x - 0.72,
@@ -1238,12 +1431,13 @@ export async function buildNeoTokyoCorner(
   const easterEggVisuals: CityBuildResult['easterEggVisuals'] = [];
   let catMochiTail!: THREE.Mesh;
 
+  const sharedEggHaloGeo = res.geo(new THREE.RingGeometry(0.24, 0.32, 20).rotateX(-Math.PI / 2));
   for (const egg of EASTER_EGGS) {
     const g = new THREE.Group();
     g.position.set(egg.x, egg.y, egg.z);
 
     const halo = new THREE.Mesh(
-      res.geo(new THREE.RingGeometry(0.24, 0.32, 20).rotateX(-Math.PI / 2)),
+      sharedEggHaloGeo,
       res.mat(new THREE.MeshBasicMaterial({
         color: egg.color,
         transparent: true,

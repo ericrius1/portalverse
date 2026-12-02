@@ -1,324 +1,255 @@
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { defineRoom } from '@portalverse/core/portal/defineRoom';
 import { seededRandom } from '@portalverse/core/rooms/kit';
-import { detectIPhoneMode } from './iphoneMode';
-import { createArcadeModal, type ArcadeModalController } from './arcadeGames';
-import { createLofiAudio, type LofiAudioController } from './lofiAudio';
 import {
-  MIDNIGHT_F2_Y,
-  MIDNIGHT_F3_Y,
-  MIDNIGHT_ROOF_Y,
-  MIDNIGHT_SUB_Y,
-  createSubwayState,
-  midnightHeight,
-  stepSubwayTrain,
-  type ArcadeCabinetSpec,
-} from './midnightLayout';
+  createGpuRainMaterial,
+  createInstancedHoloKoiMaterial,
+  createStaticSkyMaterial,
+  createWetStreetMaterial,
+} from './shaders';
 import {
-  buildMidnightWorld,
-  createMidnightResourceBag,
-  disposeMidnightAssets,
-  findNearestArcadeCabinet,
-  loadMidnightAssets,
-} from './midnightWorld';
-import { createStaticSkyMaterial, createWetStreetMaterial } from './shaders';
+  buildNeoTokyoCorner,
+  createNeonRainEnvTexture,
+  createResourceBag,
+  disposeBlenderAssets,
+  loadBlenderAssets,
+} from './city';
+import { buildStreetLife, type TalkableNpc } from './characters';
+import { CharacterInstancePool } from './characterPool';
 import {
+  buildInstancedGltfGroup,
+  createGltfInstanceCollector,
+  mergeStaticMeshesInGroup,
+} from './perfBatch';
+import { createSignAtlas } from './signAtlas';
+import { createNeoTokyoAudio, createNeoTokyoHud, type NeoTokyoAudio, type NeoTokyoHud } from './audioHud';
+import {
+  ANALOG_SHOP_POS,
   BOUNDARY_RESPAWN_POS,
+  BUS_STOP_POS,
+  CONBINI_POS,
+  DESERT_WELL_POS,
+  EASTER_EGGS,
+  FLOOR_2_Y,
+  FLOOR_3_Y,
+  NOODLE_BAR_POS,
+  ROSE_SHRINE_SKYBRIDGE_POS,
+  ROSE_SHRINE_SUMMIT_POS,
+  SIT_SPOTS,
+  SPIRE_CENTER,
+  SPIRE_FLOORS,
+  STAR_POSTBOX_POS,
+  SUB_1_Y,
+  SUB_2_Y,
+  SUB_CISTERN_POS,
+  SUB_TURBINE_VALVE_POS,
+  SYNTH_BUSKER_POS,
+  TAKOYAKI_CART_POS,
   TROLLEY_TRACK_Z,
   computePlayerBoundaryFactor,
   createStationCollider,
+  stationHeight,
+  type SitSpot,
 } from './terrain';
-import { computeDissolveFactors, createTrolleyState, stepTrolley } from './worldState';
-
-/** Tiny 128x64 procedural midnight indigo + warm amber neon IBL (zero PNG fetch, <32 KB VRAM). */
-function createMidnightEnvTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 0, 64);
-    grad.addColorStop(0.0, '#070b18');
-    grad.addColorStop(0.45, '#131d36');
-    grad.addColorStop(0.65, '#3b1e2e');
-    grad.addColorStop(1.0, '#090b12');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 64);
-    // Warm sodium & cyan neon bounce spots
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.55)';
-    ctx.fillRect(16, 26, 22, 10);
-    ctx.fillStyle = 'rgba(34, 211, 238, 0.45)';
-    ctx.fillRect(78, 22, 24, 12);
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.35)';
-    ctx.fillRect(48, 30, 16, 8);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.mapping = THREE.EquirectangularReflectionMapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function getElevationLabel(y: number): string {
-  if (y < -1.5) return 'B1F • TOKYO SUBWAY';
-  if (y < MIDNIGHT_F2_Y - 1.2) return '1F • RAIN ALLEY';
-  if (y < MIDNIGHT_F3_Y - 1.2) return '2F • SKY OVERPASS';
-  if (y < MIDNIGHT_ROOF_Y - 1.4) return '3F • CATWALK MAZE';
-  return '4F • LO-FI ROOFTOP BAR';
-}
-
-interface MinimalLofiHud {
-  setElevationAndTrains: (y: number, subwayPhase: string, trolleyPhase: string) => void;
-  setPrompt: (label: string | null, onClick?: () => void) => void;
-  setMuteState: (muted: boolean) => void;
-  setGlitchOverlay: (demat01: number, flash01: number) => void;
-  showToast: (text: string) => void;
-  dispose: () => void;
-}
-
-function createMinimalLofiHud(onToggleMute: () => void): MinimalLofiHud {
-  if (typeof document === 'undefined') {
-    return {
-      setElevationAndTrains() {},
-      setPrompt() {},
-      setMuteState() {},
-      setGlitchOverlay() {},
-      showToast() {},
-      dispose() {},
-    };
-  }
-
-  const wrap = document.createElement('div');
-  Object.assign(wrap.style, {
-    position: 'fixed',
-    inset: '0',
-    pointerEvents: 'none',
-    zIndex: '40',
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-    userSelect: 'none',
-  });
-
-  // Compact top-right Lo-Fi midnight status & mute pill
-  const topBar = document.createElement('div');
-  Object.assign(topBar.style, {
-    position: 'absolute',
-    top: '14px',
-    right: '14px',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    padding: '6px 11px',
-    borderRadius: '999px',
-    background: 'rgba(8, 11, 20, 0.72)',
-    border: '1px solid rgba(56, 189, 248, 0.28)',
-    backdropFilter: 'blur(6px)',
-    color: '#cbd5e1',
-    fontSize: '11px',
-    letterSpacing: '0.06em',
-    pointerEvents: 'auto',
-  });
-  const levelSpan = document.createElement('span');
-  levelSpan.textContent = '02:14 • 1F • RAIN ALLEY';
-  const trainSpan = document.createElement('span');
-  trainSpan.style.color = '#67e8f9';
-  const muteBtn = document.createElement('button');
-  muteBtn.textContent = '♪ LO-FI';
-  Object.assign(muteBtn.style, {
-    background: 'rgba(30, 41, 59, 0.85)',
-    color: '#fde68a',
-    border: '1px solid rgba(251, 191, 36, 0.35)',
-    borderRadius: '999px',
-    padding: '2px 8px',
-    fontSize: '10px',
-    fontFamily: 'inherit',
-    cursor: 'pointer',
-  });
-  muteBtn.addEventListener('click', onToggleMute);
-  topBar.append(levelSpan, trainSpan, muteBtn);
-
-  // Bottom-center clickable contextual prompt (only shown next to an Arcade Cabinet or Boarding Streetcar)
-  const promptBtn = document.createElement('button');
-  Object.assign(promptBtn.style, {
-    position: 'absolute',
-    bottom: '26px',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    display: 'none',
-    padding: '8px 16px',
-    borderRadius: '999px',
-    background: 'rgba(9, 13, 24, 0.86)',
-    border: '1px solid rgba(34, 211, 238, 0.65)',
-    boxShadow: '0 0 18px rgba(34, 211, 238, 0.25)',
-    color: '#f8fafc',
-    fontSize: '12px',
-    fontFamily: 'inherit',
-    letterSpacing: '0.06em',
-    cursor: 'pointer',
-    pointerEvents: 'auto',
-  });
-  let promptAction: (() => void) | null = null;
-  promptBtn.addEventListener('click', () => promptAction?.());
-
-  // Quiet ephemeral toast (for Block 32 polygon reset / streetcar boarding)
-  const toastEl = document.createElement('div');
-  Object.assign(toastEl.style, {
-    position: 'absolute',
-    bottom: '70px',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    padding: '7px 14px',
-    borderRadius: '8px',
-    background: 'rgba(8, 11, 20, 0.82)',
-    border: '1px solid rgba(251, 191, 36, 0.35)',
-    color: '#fde68a',
-    fontSize: '11px',
-    opacity: '0',
-    transition: 'opacity 0.25s ease',
-    pointerEvents: 'none',
-    textAlign: 'center',
-    maxWidth: '88vw',
-  });
-
-  // Subtle Block 32 polygon-glitch edge vignette
-  const glitchEl = document.createElement('div');
-  Object.assign(glitchEl.style, {
-    position: 'absolute',
-    inset: '0',
-    pointerEvents: 'none',
-    opacity: '0',
-    background:
-      'radial-gradient(circle at center, rgba(34,211,238,0) 45%, rgba(34,211,238,0.28) 85%, rgba(244,63,94,0.38) 100%)',
-  });
-
-  wrap.append(glitchEl, topBar, promptBtn, toastEl);
-  document.body.appendChild(wrap);
-
-  let toastTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastLevelText = '';
-  let lastTrainText = '';
-  let lastPromptText = '';
-
-  return {
-    setElevationAndTrains(y: number, subwayPhase: string, trolleyPhase: string) {
-      const lvl = `02:14 • ${getElevationLabel(y)}`;
-      if (lvl !== lastLevelText) {
-        lastLevelText = lvl;
-        levelSpan.textContent = lvl;
-      }
-      const tr =
-        y < -1.2
-          ? subwayPhase === 'BOARDING'
-            ? '• METRO BOARDING'
-            : subwayPhase === 'APPROACHING'
-              ? '• METRO ARRIVING'
-              : ''
-          : trolleyPhase === 'BOARDING'
-            ? '• STREETCAR BOARDING'
-            : '';
-      if (tr !== lastTrainText) {
-        lastTrainText = tr;
-        trainSpan.textContent = tr;
-      }
-    },
-    setPrompt(label: string | null, onClick?: () => void) {
-      promptAction = onClick ?? null;
-      const next = label ?? '';
-      if (next !== lastPromptText) {
-        lastPromptText = next;
-        promptBtn.textContent = next;
-        promptBtn.style.display = label ? 'block' : 'none';
-      }
-    },
-    setMuteState(muted: boolean) {
-      muteBtn.textContent = muted ? '✕ MUTED' : '♪ LO-FI';
-      muteBtn.style.color = muted ? '#94a3b8' : '#fde68a';
-    },
-    setGlitchOverlay(demat01: number, flash01: number) {
-      const op = Math.min(0.95, demat01 * 0.65 + flash01 * 0.75);
-      glitchEl.style.opacity = op > 0.02 ? op.toFixed(2) : '0';
-    },
-    showToast(text: string) {
-      toastEl.textContent = text;
-      toastEl.style.opacity = '1';
-      if (toastTimer) clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => {
-        toastEl.style.opacity = '0';
-      }, 3400);
-    },
-    dispose() {
-      if (toastTimer) clearTimeout(toastTimer);
-      wrap.remove();
-    },
-  };
-}
+import {
+  computeDissolveFactors,
+  createTrolleyState,
+  getShopSchedule,
+  sampleWorldCycle,
+  stepTrolley,
+  trolleyStatusLabel,
+  type ShopId,
+} from './worldState';
+import { detectIPhoneMode } from './iphoneMode';
+import { createCityPbrMaterials } from './pbrMaterials';
+import { buildInteriorsAndLivingCity } from './interiors';
+import { buildOuterCityAndStaticSpire } from './skySpire';
+import { buildLittlePrinceAndTraffic } from './littlePrinceAndTraffic';
+import { buildCityDetailsAndVignettes } from './cityDetails';
+import { buildExpandedCityDistricts } from './cityDistricts';
+import { buildUnderhiveAndCanopy } from './underhiveAndCanopy';
+import type { NarrativeProgress } from './simsEngine';
 
 /**
- * SECTOR 9 LONELY MIDNIGHT TOKYO (`doug-cassette-station`)
- * A serene, ultra-performant midnight rain & lo-fi exploration maze (60 FPS on 8 GB MacBooks):
- * - Zero NPCs, zero Easter eggs, minimalist clean geometry (~55–65 draw calls!)
- * - 4 interconnected walkable elevations: Tokyo Underground Subway (-4.2 m with moving 3-car Metro train,
- *   Yoru Bar, Cassette 88 Vinyl Shop & vending alcove) <-> Street Alleyways & Walk-Through Doorways (0 m,
- *   moving Electro-Streetcar) <-> 2F Sky-Overpass Loop (+4.4 m) <-> 3F Fire-Escape Catwalk Maze (+8.8 m)
- *   <-> 4F Lo-Fi Midnight Rooftop Bar (+13.2 m)
- * - 8 hidden midnight cats perched across alleys, subway gates, bars, catwalks & rooftop turntable
- * - 3 fully playable old retro CRT arcade cabinets (`NEON SNAKE '84`, `STATIC BREAKOUT`, `MIDNIGHT PONG`)
- * - 28 UV-mapped Tokyo lo-fi posters & spray-paint street graffiti murals sharing 1 single texture atlas
- * - Neon dead-channel static sky, steady midnight rain, Block 32 polygon-glitch reset & lo-fi audio
+ * SECTOR 9 RAIN CORNER — NEO-TOKYO × ASTEROID B-612 (`doug-cassette-station`)
+ * A dense, living Blade Runner / GTA-style miniature Neo-Tokyo city woven with poetic
+ * inspirations from The Little Prince under a dead-channel static sky of 500 million stars:
+ * - Full day/night cycle & dynamic rain (downpours, drizzle, and eerie static-sky star breaks)
+ * - Offline-baked PBR concrete, riveted steel, cedar wood & living apartment window atlases
+ * - White Dragon open-air noodle counter, 12 walk-in shops, 2F sky-bridges & 7-biome Static Spire
+ * - Multi-layer street & aerial Cyber-Taxi Spinner traffic, scooters & boardable Electro-Punk Trolley
+ * - The Little Prince landmarks: Glass Bell-Jar Rose Shrines, Golden Desert Fox (Renard-B612),
+ *   Lamplighter K-612, floating Asteroid B-612 planetoid, Aviator's Biplane & Drawing #1/#2 art
+ * - 11 hidden Blade Runner, Neo-Tokyo & Little Prince secrets & reactive Sims AI dialogue
  */
 export default defineRoom('doug-cassette-station', {
   async mount(ctx) {
-    const perf = detectIPhoneMode();
-    const res = createMidnightResourceBag();
-    const rand = seededRandom(20490214);
-
     const root = new THREE.Group();
-    root.name = 'sector-9-midnight-tokyo';
+    root.name = 'neo-tokyo-corner-root';
     ctx.scene.add(root);
 
-    // Load & compact only 4 lightweight GLBs (skyline pagodas, prisms, torii gates & streetcar)
-    const assets = await loadMidnightAssets();
-    await ctx.breathe();
+    // Unlock Y < 0 so players can descend smoothly into Underhive Sub-Level 1 (-4.2 m) & Deep Sump (-8.4 m)!
+    ctx.allowFalling({ respawnBelow: -24 });
 
-    // Lightweight 128x64 procedural midnight neon IBL
-    const envTex = res.tex(createMidnightEnvTexture());
+    const fogColorNight = new THREE.Color('#05070c');
+    const fogColorDay = new THREE.Color('#191413');
+    const fogColorSub = new THREE.Color('#030508');
+    const fogColorTmp = new THREE.Color('#05070c');
+    ctx.scene.background = new THREE.Color('#05070c');
+    const fog = new THREE.FogExp2('#05070c', 0.018);
+    ctx.scene.fog = fog;
+    const trolleyState = createTrolleyState(9);
+    let prevTrolleyX = trolleyState.x;
+    let ridingTrolley = false;
+    let seatedInTrolley = false;
+    let trolleySeatOffsetX = 0;
+    let trolleySeatOffsetZ = 0.72;
+    let boardedNoticeShown = false;
+    let seatedSpot: SitSpot | null = null;
+    let sitLockGrace = 0;
+
+    // Terrain height includes the elevated 0.22m cabin deck inside the boardable Electro-Punk Trolley
+    // (strictly guarded to street height fromY > -0.8 so underground tunnels beneath the tracks stay isolated!)
+    ctx.setTerrainHeight((x, z, fromY) => {
+      const base = stationHeight(x, z, fromY);
+      if (
+        (fromY === undefined || (fromY > -0.8 && fromY < 1.8)) &&
+        trolleyState.phase !== 'OFFSCREEN' &&
+        Math.abs(x - trolleyState.x) < 4.25 &&
+        Math.abs(z - TROLLEY_TRACK_Z) < 1.2
+      ) {
+        return Math.max(base, 0.22);
+      }
+      return base;
+    });
+
+    const res = createResourceBag();
+    const rand = seededRandom(204909);
+    const perf = detectIPhoneMode();
+
+    // Neon-Rain IBL Environment Map (half-res on iPhone Safari to save 75% VRAM!)
+    const envTex = res.tex(createNeonRainEnvTexture(perf));
     ctx.scene.environment = envTex;
 
-    const midnightFogColor = new THREE.Color('#070a14');
-    const subwayFogColor = new THREE.Color('#0b101b');
-    const fog = new THREE.FogExp2('#070a14', 0.0155 + perf.fogDensityBoost);
-    ctx.scene.fog = fog;
-    ctx.scene.background = midnightFogColor;
+    // Offline-baked seamless PBR material pack (gritty weathered concrete, rust-iron, steel, wood & facade)
+    const pbr = createCityPbrMaterials(res, perf);
 
-    // Clean 2-light global midnight rig (1-2 local PointLights are toggled by elevation in midnightWorld)
-    const hemi = new THREE.HemisphereLight('#6f8bb8', '#151218', 0.44);
-    const moonKey = new THREE.DirectionalLight('#9ec5ff', 0.48);
-    moonKey.position.set(-14, 30, 10);
-    root.add(hemi, moonKey);
+    // Load all 8 sculpted Blender PBR hero GLB assets in parallel
+    const blenderAssets = await loadBlenderAssets();
+    await ctx.breathe();
 
-    // Neon Dead-Channel Static Sky Dome (locked to lonely midnight rain mood!)
+    // Moody Blade Runner noir lighting (low ambient fill so sodium lamps & wet puddles carve sharp contrast!)
+    const hemi = new THREE.HemisphereLight('#4b6c88', '#1c1412', 0.44);
+    const keyLight = new THREE.DirectionalLight('#7ea2bd', 0.52);
+    keyLight.position.set(-22, 36, -24);
+    const neonBounce = new THREE.DirectionalLight('#d97736', 0.46);
+    neonBounce.position.set(18, 14, 16);
+    root.add(hemi, keyLight, neonBounce);
+
+    // Fog-exempt Dead-Channel Static Sky Dome behind wispy rain clouds & 500M golden stars
+    // (renderOrder = 2 so opaque megastructures & canopy reject occluded sky pixels via Early-Z!)
     const sky = createStaticSkyMaterial();
     res.mat(sky.material);
-    sky.uDaylight.value = 0.08;
-    sky.uRain.value = 0.86;
-    sky.uStaticReveal.value = 0.64;
-    const skyDome = new THREE.Mesh(res.geo(new THREE.SphereGeometry(138, 20, 12)), sky.material);
-    skyDome.name = 'midnight-static-sky';
+    const [skyW, skyH] = perf.skySegments;
+    const skyDome = new THREE.Mesh(res.geo(new THREE.SphereGeometry(142, skyW, skyH)), sky.material);
+    skyDome.name = 'static-sky-dome';
+    skyDome.renderOrder = 2;
     skyDome.matrixAutoUpdate = false;
     skyDome.updateMatrix();
     root.add(skyDome);
 
     await ctx.breathe();
 
-    // Rain-slicked midnight Tokyo crosswalk & wet neon reflection street shader
+    // Shared high-craft Texture Atlas (1 single 2048²/1024² texture + 1 merged TSL neon draw call for ~100 signs!)
+    const signAtlas = createSignAtlas(res, { size: perf.isIPhone ? 1024 : 2048 });
+    // Shared GLB instance collector so all repeated Blender models render in ONE InstancedMesh group per model!
+    const gltfCollector = createGltfInstanceCollector();
+    // Shared GPU-instanced character rig pool (~500+ character draws -> ~18 instanced draws!)
+    const characterPool = new CharacterInstancePool(blenderAssets.human.scene, res);
+
+    // Unified Zone-Pooled PointLight Rig (ALWAYS max 3 PointLights on desktop / 2 on iPhone — zero shader recompiles!)
+    const zoneLight0 = new THREE.PointLight('#ff8c38', 22, 26, 1.45);
+    const zoneLight1 = new THREE.PointLight('#ffa95c', 18, 28, 1.4);
+    const zoneLight2 = perf.isIPhone ? null : new THREE.PointLight('#14b8a6', 15, 24, 1.45);
+    zoneLight0.position.set(NOODLE_BAR_POS.x + 2.4, 2.7, NOODLE_BAR_POS.z);
+    zoneLight1.position.set(0, 6.2, 0);
+    root.add(zoneLight0, zoneLight1);
+    if (zoneLight2) {
+      zoneLight2.position.set(BUS_STOP_POS.x, 2.8, BUS_STOP_POS.z + 1.2);
+      root.add(zoneLight2);
+    }
+
+    // Wet Neo-Tokyo asphalt, crosswalks, neon puddles, dual vehicle light pools & raindrop rings
     const street = createWetStreetMaterial();
     res.mat(street.material);
-    street.uDaylight.value = 0.08;
-    street.uRain.value = 0.9;
 
-    const world = await buildMidnightWorld(root, res, assets, street.material, perf.isIPhone);
+    const cityGroup = new THREE.Group();
+    cityGroup.name = 'sector-9-corner-core';
+    root.add(cityGroup);
 
-    // Double-sided wireframe polygon shell for Block 32 boundary dematerialization
-    const dematInnerMat = res.mat(new THREE.MeshBasicMaterial({
+    const city = await buildNeoTokyoCorner(cityGroup, res, blenderAssets, street.material, perf, pbr, signAtlas, gltfCollector);
+    const interiors = await buildInteriorsAndLivingCity(root, res, city.solids, perf, pbr, signAtlas);
+    await ctx.breathe();
+    const skySpire = await buildOuterCityAndStaticSpire(root, res, blenderAssets, city.solids, perf, pbr, signAtlas, gltfCollector, characterPool);
+    await ctx.breathe();
+    const princeAndTraffic = await buildLittlePrinceAndTraffic(root, res, blenderAssets, pbr, city.solids, perf, characterPool);
+    await ctx.breathe();
+    const cityDetails = await buildCityDetailsAndVignettes(root, res, blenderAssets, pbr, city.solids, perf, signAtlas);
+    await ctx.breathe();
+    const cityDistricts = await buildExpandedCityDistricts(root, res, blenderAssets, pbr, city.solids, perf, signAtlas, gltfCollector);
+    await ctx.breathe();
+    const underhive = await buildUnderhiveAndCanopy(root, res, blenderAssets, pbr, city.solids, perf, signAtlas, gltfCollector);
+    await ctx.breathe();
+
+    // Emit ONE consolidated GPU InstancedMesh batch per repeated Blender GLB across the entire megacity!
+    if (gltfCollector.tower.length > 0) {
+      root.add(buildInstancedGltfGroup(blenderAssets.tower.scene, gltfCollector.tower, 'city-instanced-towers', 1.35));
+    }
+    if (gltfCollector.hiveTenement.length > 0) {
+      root.add(buildInstancedGltfGroup(blenderAssets.hiveTenement.scene, gltfCollector.hiveTenement, 'city-instanced-tenements', 1.3));
+    }
+    if (gltfCollector.pipeGantry.length > 0) {
+      root.add(buildInstancedGltfGroup(blenderAssets.pipeGantry.scene, gltfCollector.pipeGantry, 'city-instanced-gantries', 1.25));
+    }
+    if (gltfCollector.utilityCluster.length > 0) {
+      root.add(buildInstancedGltfGroup(blenderAssets.utilityCluster.scene, gltfCollector.utilityCluster, 'city-instanced-utilities', 1.3));
+    }
+    if (gltfCollector.streetKiosk.length > 0) {
+      root.add(buildInstancedGltfGroup(blenderAssets.streetKiosk.scene, gltfCollector.streetKiosk, 'city-instanced-kiosks', 1.35));
+    }
+
+    // Batch remaining static corner-core meshes (4 corner shops, bus stop, rails, streetlamps) with vertex-color folding!
+    const cityCoreSkipObjs = new Set<THREE.Object3D>([
+      city.trolley.group,
+      city.opticsDrone,
+      city.mainCrtScreen,
+      city.playerNoodleBowl,
+      ...city.holoOptics,
+      ...city.vendingDrinkHolos,
+      ...city.easterEggVisuals.map(e => e.group),
+    ]);
+    const cityCoreSkipMats = new Set<THREE.Material>([
+      street.material,
+      signAtlas.material,
+      city.shopSignMats.noodles,
+      city.shopSignMats.optics,
+      city.shopSignMats.analog,
+      city.shopSignMats.conbini,
+      ...city.trafficLights.flatMap(t => [t.red, t.green]),
+    ]);
+    mergeStaticMeshesInGroup(cityGroup, res, {
+      skipObjects: cityCoreSkipObjs,
+      skipMaterials: cityCoreSkipMats,
+      foldSolidColors: true,
+    });
+
+    // Paint the single high-craft Texture Atlas asynchronously (with breathe() between tiles) & merge ALL static signs into 1 draw call!
+    await signAtlas.finalizeAsync(() => ctx.breathe());
+
+    // Double-Sided Nested 3D Wireframe Polygon Cage that glitches around the player at Block 32
+    // (visible in BOTH first-person AND third-person!)
+    const playerDematMat = res.mat(new THREE.MeshBasicMaterial({
       color: '#22d3ee',
       wireframe: true,
       transparent: true,
@@ -327,8 +258,8 @@ export default defineRoom('doug-cassette-station', {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }));
-    const dematOuterMat = res.mat(new THREE.MeshBasicMaterial({
-      color: '#f43f5e',
+    const playerDematOuterMat = res.mat(new THREE.MeshBasicMaterial({
+      color: '#f59e0b',
       wireframe: true,
       transparent: true,
       opacity: 0,
@@ -336,139 +267,469 @@ export default defineRoom('doug-cassette-station', {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }));
-    const dematShell = new THREE.Group();
-    const dematInner = new THREE.Mesh(res.geo(new THREE.IcosahedronGeometry(1.75, 1)), dematInnerMat);
-    const dematOuter = new THREE.Mesh(res.geo(new THREE.OctahedronGeometry(2.35, 1)), dematOuterMat);
-    dematShell.add(dematInner, dematOuter);
-    dematShell.visible = false;
-    root.add(dematShell);
+    const playerDematShell = new THREE.Group();
+    const dematInner = new THREE.Mesh(res.geo(new THREE.IcosahedronGeometry(1.75, 2)), playerDematMat);
+    const dematOuter = new THREE.Mesh(res.geo(new THREE.OctahedronGeometry(2.45, 1)), playerDematOuterMat);
+    playerDematShell.add(dematInner, dematOuter);
+    playerDematShell.visible = false;
+    root.add(playerDematShell);
 
-    // Steady midnight rainfall (1 single InstancedMesh, hidden underground & in preview mode!)
-    const RAIN_COUNT = perf.isIPhone ? 120 : 260;
-    const rainMat = res.mat(new THREE.MeshBasicMaterial({
-      color: '#93c5fd',
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-    }));
-    const rainMesh = new THREE.InstancedMesh(
-      res.geo(new THREE.BoxGeometry(0.012, 0.78, 0.012)),
-      rainMat,
-      RAIN_COUNT,
-    );
-    rainMesh.frustumCulled = false;
-    const rainDrops = Array.from({ length: RAIN_COUNT }, () => ({
-      x: (rand() - 0.5) * 46,
-      y: rand() * 20,
-      z: (rand() - 0.5) * 58,
-      speed: 12.0 + rand() * 5.0,
-    }));
-    root.add(rainMesh);
-
-    const trolleyState = createTrolleyState(6.0);
-    const subwayState = createSubwayState(2.5);
-    let prevTrolleyX = trolleyState.x;
-    let ridingTrolley = false;
     let dematFlash = 0;
-    let frameTick = 0;
-    let lastFootX = 0;
-    let lastFootZ = 0;
+    const narrative: NarrativeProgress = {
+      orderedNoodles: false,
+      visitedLoft: false,
+      pulsedRooftopSignal: false,
+      teleportedFromBoundary: false,
+      tendedRose: false,
+      foxTameStage: 0,
+      secretsFound: 0,
+    };
 
-    let activeAudio: LofiAudioController | null = null;
-    let activeArcade: ArcadeModalController | null = null;
-    let activeHud: MinimalLofiHud | null = null;
-
-    // Opt-in falling so players can descend into the -4.2 m Tokyo Underground Subway!
-    ctx.allowFalling({ respawnBelow: -16 });
-    ctx.setTerrainHeight((x, z, fromY) => midnightHeight(x, z, fromY));
-
-    const isNearTrolleyCabin = (px: number, py: number, pz: number) =>
-      Math.abs(py) < 1.6 && Math.abs(px - trolleyState.x) < 4.2 && Math.abs(pz - TROLLEY_TRACK_Z) < 1.5;
-
-    ctx.setCollider(createStationCollider(world.solids.boxes, world.solids.cylinders, {
+    ctx.setCollider(createStationCollider(city.solids.boxes, city.solids.cylinders, {
       onBoundaryTeleport: () => {
         dematFlash = 1.0;
         ridingTrolley = false;
-        activeAudio?.playWarp();
-        activeHud?.showToast('⬡ BLOCK 32 BOUNDARY — Dissolved into polygons & reset to Sector 9.');
+        seatedInTrolley = false;
+        seatedSpot = null;
+        narrative.teleportedFromBoundary = true;
+        activeAudio?.playDematerializeWarp();
+        activeHud?.showToast('⬡ BLOCK 32 BOUNDARY — Dematerialized into polygons & re-constructed at Sector 9!');
       },
-      overrideMove: (from, to) => {
+      overrideMove: (from, to, radius) => {
+        const moveDist = Math.hypot(to[0] - from[0], to[2] - from[2]);
+
+        // 1. Seated on any scenic balcony bench, noodle stool, or rooftop cushion
+        if (seatedSpot) {
+          if (sitLockGrace <= 0 && moveDist > 0.14) {
+            seatedSpot = null;
+            return null;
+          }
+          return [seatedSpot.x, seatedSpot.z];
+        }
+
+        // 2. Riding inside the moving Electro-Punk Trolley!
         if (ridingTrolley) {
-          if (trolleyState.phase === 'OFFSCREEN' || trolleyState.x <= -31.5) {
+          // Hit the western polygon boundary while riding -> ZAP back to Sector 9 crosswalk!
+          if (trolleyState.phase === 'OFFSCREEN' || trolleyState.x <= -32.0) {
             ridingTrolley = false;
+            seatedInTrolley = false;
             dematFlash = 1.0;
-            activeAudio?.playWarp();
-            activeHud?.showToast('⚡ STREETCAR CROSSED BLOCK 32 — Returned to the midnight crosswalk.');
+            narrative.teleportedFromBoundary = true;
+            activeAudio?.playDematerializeWarp();
+            activeHud?.showToast('⚡ TROLLEY CROSSED BLOCK 32 — Faded to polygons & zapped back to Sector 9!');
             return [BOUNDARY_RESPAWN_POS[0], BOUNDARY_RESPAWN_POS[1]];
           }
-          const carriedX = from[0] + (trolleyState.x - prevTrolleyX) + (to[0] - from[0]);
-          const localX = Math.max(-3.1, Math.min(3.5, carriedX - trolleyState.x));
-          const localZ = Math.max(-0.8, Math.min(0.8, to[2] - TROLLEY_TRACK_Z));
+          if (seatedInTrolley) {
+            if (sitLockGrace <= 0 && moveDist > 0.16 && trolleyState.phase === 'BOARDING') {
+              seatedInTrolley = false;
+            } else {
+              return [trolleyState.x + trolleySeatOffsetX, TROLLEY_TRACK_Z + trolleySeatOffsetZ];
+            }
+          }
+          // Carry standing passenger cleanly along with the moving streetcar inside its cabin walls!
+          const stepX = to[0] - from[0];
+          const stepZ = to[2] - from[2];
+          const carriedX = from[0] + (trolleyState.x - prevTrolleyX) + stepX;
+          const carriedZ = from[2] + stepZ;
+          const localX = Math.max(-3.2, Math.min(3.85, carriedX - trolleyState.x));
+          const localZ = Math.max(-0.86, Math.min(0.86, carriedZ - TROLLEY_TRACK_Z));
           return [trolleyState.x + localX, TROLLEY_TRACK_Z + localZ];
         }
+
+        // 3. Boarding & exterior cabin collision while the Electro-Punk Trolley is stopped at Sector 9!
+        if (trolleyState.phase === 'BOARDING' && to[1] < 2.6) {
+          const lxFrom = from[0] - trolleyState.x;
+          const lzFrom = from[2] - TROLLEY_TRACK_Z;
+          const lxTo = to[0] - trolleyState.x;
+          const lzTo = to[2] - TROLLEY_TRACK_Z;
+          const insideFrom = Math.abs(lxFrom) < 4.15 && Math.abs(lzFrom) < 1.18;
+          const inOpenDoorway = trolleyState.doorOpen > 0.35 && Math.abs(lxTo) < 1.08 && lzTo < -0.5;
+          if (insideFrom && !inOpenDoorway) {
+            // Keep passenger inside trolley walls unless exiting through the open North sliding doorway!
+            const clampedX = Math.max(-3.2, Math.min(3.85, lxTo));
+            const clampedZ = Math.max(-0.88, Math.min(0.88, lzTo));
+            return [trolleyState.x + clampedX, TROLLEY_TRACK_Z + clampedZ];
+          }
+          // Prevent walking through solid South/East/West walls of the stopped trolley from outside
+          if (!insideFrom && !inOpenDoorway && Math.abs(lxTo) < 4.35 + radius && Math.abs(lzTo) < 1.28 + radius) {
+            if (Math.abs(lzFrom) >= 1.22) {
+              return [to[0], TROLLEY_TRACK_Z + Math.sign(lzFrom) * (1.28 + radius)];
+            }
+            return [trolleyState.x + Math.sign(lxFrom || 1) * (4.35 + radius), to[2]];
+          }
+        }
+
         return null;
       },
     }));
 
-    const openCabinet = (cab: ArcadeCabinetSpec) => {
-      activeAudio?.unlock();
-      activeAudio?.playArcadeBleep(520);
-      activeArcade?.open(cab.id, cab.title, cab.accent);
-    };
+    await ctx.breathe();
 
-    const handleAction = () => {
-      activeAudio?.unlock();
-      if (activeArcade?.isOpen()) return;
-      const p = ctx.player?.position;
-      if (!p) return;
+    // Living street population: shopkeepers, diners, commuters, future-punks, bio-hybrids, scooters & Little Prince cast
+    const streetLife = buildStreetLife(root, res, blenderAssets, perf, characterPool);
+    characterPool.finalize();
+    root.add(characterPool.group);
+    const allNpcs: TalkableNpc[] = [...streetLife.npcs, ...skySpire.npcs, ...princeAndTraffic.npcs];
 
-      const cab = findNearestArcadeCabinet(p.x, p.y, p.z);
-      if (cab) {
-        openCabinet(cab);
-        return;
-      }
-      if (ridingTrolley) {
-        ridingTrolley = false;
-        activeHud?.showToast('Stepped off the midnight streetcar.');
-        return;
-      }
-      if (trolleyState.phase === 'BOARDING' && isNearTrolleyCabin(p.x, p.y, p.z)) {
-        ridingTrolley = true;
-        activeAudio?.playTrolleyBell();
-        activeHud?.showToast('🚋 Boarded the midnight streetcar — gliding West.');
-      }
-    };
+    const isNearRoseShrine = (px: number, py: number, pz: number): boolean =>
+      Math.hypot(px - ROSE_SHRINE_SKYBRIDGE_POS.x, (py - ROSE_SHRINE_SKYBRIDGE_POS.y) * 1.4, pz - ROSE_SHRINE_SKYBRIDGE_POS.z) < 2.6 ||
+      Math.hypot(px - ROSE_SHRINE_SUMMIT_POS.x, (py - ROSE_SHRINE_SUMMIT_POS.y) * 1.4, pz - ROSE_SHRINE_SUMMIT_POS.z) < 2.6;
 
-    ctx.onActivate(() => {
-      activeAudio = createLofiAudio();
-      activeArcade = createArcadeModal(freq => activeAudio?.playArcadeBleep(freq));
-      activeHud = createMinimalLofiHud(() => {
-        activeAudio?.unlock();
-        if (activeAudio) {
-          const isMuted = activeAudio.toggleMute();
-          activeHud?.setMuteState(isMuted);
+    // Floating Holographic Koi drifting high between the Neo-Tokyo corner towers (1 SINGLE InstancedMesh draw call!)
+    const koiBodyRaw = new THREE.SphereGeometry(0.24, perf.isIPhone ? 7 : 10, perf.isIPhone ? 6 : 8);
+    koiBodyRaw.scale(0.65, 0.85, 2.3);
+    const koiTailRaw = new THREE.ConeGeometry(0.32, 0.62, 5);
+    koiTailRaw.rotateX(Math.PI / 2);
+    koiTailRaw.scale(0.22, 1.1, 1);
+    koiTailRaw.translate(0, 0, -0.68);
+    const koiBodyNI = koiBodyRaw.toNonIndexed();
+    const koiTailNI = koiTailRaw.toNonIndexed();
+    koiBodyRaw.dispose();
+    koiTailRaw.dispose();
+    const koiMergedGeo = res.geo(mergeGeometries([koiBodyNI, koiTailNI], false) ?? koiBodyNI);
+    koiBodyNI.dispose();
+    koiTailNI.dispose();
+
+    const koiCols = ['#22d3ee', '#fb7185', '#fde047', '#5eead4', '#f472b6'];
+    const koiCount = perf.koiCount;
+    const koiColorArr = new Float32Array(koiCount * 3);
+    const koiPhaseArr = new Float32Array(koiCount);
+    const koiColorTmp = new THREE.Color();
+    const kois = Array.from({ length: koiCount }, (_, i) => {
+      koiColorTmp.set(koiCols[i % koiCols.length]);
+      koiColorArr[i * 3] = koiColorTmp.r;
+      koiColorArr[i * 3 + 1] = koiColorTmp.g;
+      koiColorArr[i * 3 + 2] = koiColorTmp.b;
+      koiPhaseArr[i] = i * 1.15;
+      return {
+        scale: 0.95 + rand() * 0.65,
+        cx: (rand() - 0.5) * 6,
+        cz: -14 + i * 4.6,
+        y: 6.2 + rand() * 5.2,
+        rx: 4.5 + rand() * 4.5,
+        rz: 5.5 + rand() * 5.5,
+        speed: 0.2 + rand() * 0.16,
+        phase: rand() * Math.PI * 2,
+        dir: i % 2 === 0 ? 1 : -1,
+      };
+    });
+    koiMergedGeo.setAttribute('aKoiColor', new THREE.InstancedBufferAttribute(koiColorArr, 3));
+    koiMergedGeo.setAttribute('aKoiPhase', new THREE.InstancedBufferAttribute(koiPhaseArr, 1));
+    const koiInstMat = res.mat(createInstancedHoloKoiMaterial());
+    const koiInstMesh = new THREE.InstancedMesh(koiMergedGeo, koiInstMat, koiCount);
+    koiInstMesh.frustumCulled = false;
+    root.add(koiInstMesh);
+
+    // 100% GPU-Animated Neon Rain Streaks (900 on Desktop / 340 on iPhone — 0.00 ms CPU per frame!)
+    const RAIN_COUNT = perf.isIPhone ? 340 : 900;
+    const rainGeo = res.geo(new THREE.PlaneGeometry(0.022, 0.92));
+    const rainSeeds = new Float32Array(RAIN_COUNT * 4);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      rainSeeds[i * 4] = (rand() - 0.5) * 44;
+      rainSeeds[i * 4 + 1] = (rand() - 0.5) * 68;
+      rainSeeds[i * 4 + 2] = 10.5 + rand() * 4.8;
+      rainSeeds[i * 4 + 3] = rand();
+    }
+    rainGeo.setAttribute('aRainSeed', new THREE.InstancedBufferAttribute(rainSeeds, 4));
+    const gpuRain = createGpuRainMaterial();
+    res.mat(gpuRain.material);
+    const rainMesh = new THREE.InstancedMesh(rainGeo, gpuRain.material, RAIN_COUNT);
+    rainMesh.frustumCulled = false;
+    rainMesh.matrixAutoUpdate = false;
+    const rainIdMat = new THREE.Matrix4();
+    const rainRotMat = new THREE.Matrix4();
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      // Crossed vertical planes so rain streaks catch the camera from every look direction
+      rainRotMat.makeRotationY((i & 1) ? Math.PI * 0.5 : 0);
+      rainMesh.setMatrixAt(i, rainIdMat.copy(rainRotMat));
+    }
+    rainMesh.instanceMatrix.needsUpdate = true;
+    rainMesh.updateMatrix();
+    root.add(rainMesh);
+
+    // Runtime simulation state (strictly instance-local!)
+    const foundEggs = new Set<string>();
+    const npcLineIndex = new Map<string, number>();
+    let activeNpc: TalkableNpc | null = null;
+    let activeAudio: NeoTokyoAudio | null = null;
+    let activeHud: NeoTokyoHud | null = null;
+
+    let crtChannel = 1;
+    let crtCooldown = 0;
+    let vendingCooldown = 0;
+    let vendingGlowTimer = 0;
+    let noodleCooldown = 0;
+    let prevStepX = 0;
+    let prevStepZ = 0;
+    let stepAccum = 0;
+    let lastBusSignText = '';
+    let lastElapsed = 0;
+    let timeOffsetSec = 0;
+    let weatherOverride: 'auto' | 'downpour' | 'static' = 'auto';
+    let ecoSaver = false;
+    let rainFrameTick = 0;
+    let fpsAccum = 0;
+    let fpsFrames = 0;
+    let liveFps = 0;
+    const dummy = new THREE.Object3D();
+
+    const findNearestSitSpot = (px: number, py: number, pz: number): SitSpot | null => {
+      let best: SitSpot | null = null;
+      let bestD = 2.4;
+      for (const s of SIT_SPOTS) {
+        const d = Math.hypot(px - s.x, (py - s.y) * 1.5, pz - s.z);
+        if (d < bestD) {
+          bestD = d;
+          best = s;
         }
+      }
+      return best;
+    };
+
+    const isInsideTrolleyCabin = (px: number, py: number, pz: number): boolean =>
+      trolleyState.phase !== 'OFFSCREEN' &&
+      py < 1.8 &&
+      Math.abs(px - trolleyState.x) < 4.15 &&
+      Math.abs(pz - TROLLEY_TRACK_Z) < 1.18;
+
+    const triggerTalkOrInteract = () => {
+      activeAudio?.unlock();
+      // Stand up if already seated!
+      if (seatedSpot) {
+        seatedSpot = null;
+        activeHud?.showToast('Stood up.');
+        return;
+      }
+      if (seatedInTrolley && trolleyState.phase === 'BOARDING') {
+        seatedInTrolley = false;
+        activeHud?.showToast('Stood up inside the Electro-Punk Trolley.');
+        return;
+      }
+      if (activeNpc) {
+        if (activeNpc.id === 'renard-b612') {
+          const { stage } = princeAndTraffic.triggerFoxTame();
+          narrative.foxTameStage = stage;
+          npcLineIndex.set(activeNpc.id, stage);
+          if (stage >= 2) {
+            activeAudio?.playStarBells();
+            activeHud?.showToast('🦊 RENARD-B612 TAMED! "What is essential is invisible to the eyes."');
+          } else {
+            activeAudio?.playFoxChime();
+            activeHud?.showToast(`🦊 Renard-B612 edges a little closer... (${stage}/2)`);
+          }
+          return;
+        }
+        const cur = npcLineIndex.get(activeNpc.id) ?? 0;
+        npcLineIndex.set(activeNpc.id, (cur + 1) % activeNpc.lines.length);
+        activeAudio?.playDialogueBlip();
+        return;
+      }
+      const playerPos = ctx.player?.position;
+      if (!playerPos) return;
+      // Tend the Rose of Asteroid B-612 under glass (2F Sky-Bridge or Cloud Nine 7F Summit)!
+      if (isNearRoseShrine(playerPos.x, playerPos.y, playerPos.z)) {
+        const msg = princeAndTraffic.triggerTendRose();
+        narrative.tendedRose = true;
+        activeAudio?.playStarBells();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Dial the B-612 Alley Payphone Booth!
+      if (playerPos.y < 2.2 && Math.hypot(playerPos.x - -6.0, playerPos.z - 19.6) < 2.6) {
+        activeAudio?.playStarBells();
+        activeHud?.showToast('☎️ DIALED ASTEROID B-612 — 500 million tiny golden bells laugh softly through the rain static...');
+        return;
+      }
+      // Draw starlight water from the Little Prince's Luminous Desert Well!
+      if (playerPos.y < 2.2 && Math.hypot(playerPos.x - DESERT_WELL_POS.x, playerPos.z - DESERT_WELL_POS.z) < 2.6) {
+        const msg = cityDetails.triggerDrawWellWater();
+        activeAudio?.playStarBells();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Order sizzling street takoyaki at the South Avenue Yatai Cart!
+      if (playerPos.y < 2.2 && Math.hypot(playerPos.x - TAKOYAKI_CART_POS.x, playerPos.z - TAKOYAKI_CART_POS.z) < 2.7) {
+        const msg = cityDistricts.triggerTakoyakiOrder();
+        activeAudio?.playVendingJingle();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Tip the North Avenue Midnight Synth-Busker & boost holographic EQ bars!
+      if (playerPos.y < 2.2 && Math.hypot(playerPos.x - SYNTH_BUSKER_POS.x, playerPos.z - SYNTH_BUSKER_POS.z) < 2.7) {
+        const msg = cityDistricts.triggerBuskerTip();
+        activeAudio?.playStarBells();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Drop a postcard into the B-612 Star-Mail Postbox & Flower Stand!
+      if (playerPos.y < 2.2 && Math.hypot(playerPos.x - STAR_POSTBOX_POS.x, playerPos.z - STAR_POSTBOX_POS.z) < 2.7) {
+        const msg = cityDistricts.triggerStarMail();
+        activeAudio?.playStarBells();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Listen to the Sub-1 Underhive B-612 Subterranean Cistern Aquifer!
+      if (Math.abs(playerPos.y - SUB_CISTERN_POS.y) < 1.8 && Math.hypot(playerPos.x - SUB_CISTERN_POS.x, playerPos.z - SUB_CISTERN_POS.z) < 3.0) {
+        const msg = underhive.triggerCisternListen();
+        activeAudio?.playStarBells();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Vent pressure on the Sub-2 Deep Geothermal Turbine Valve!
+      if (Math.abs(playerPos.y - SUB_TURBINE_VALVE_POS.y) < 1.8 && Math.hypot(playerPos.x - SUB_TURBINE_VALVE_POS.x, playerPos.z - SUB_TURBINE_VALVE_POS.z) < 2.8) {
+        const msg = underhive.triggerSumpValve();
+        activeAudio?.playDematerializeWarp();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // Sit inside the Electro-Punk Trolley & ride away!
+      if (isInsideTrolleyCabin(playerPos.x, playerPos.y, playerPos.z)) {
+        seatedInTrolley = true;
+        sitLockGrace = 0.45;
+        trolleySeatOffsetX = Math.max(-2.6, Math.min(2.6, playerPos.x - trolleyState.x));
+        trolleySeatOffsetZ = playerPos.z >= TROLLEY_TRACK_Z ? 0.78 : -0.78;
+        activeAudio?.playTrolleyBell();
+        activeHud?.showToast('🪑 Seated on Line 09 Electro-Punk Trolley — Hold tight for departure toward Block 32!');
+        return;
+      }
+      // Sit on any nearby balcony bench, stool, sofa, or Cloud Nine rooftop cushion!
+      const nearSeat = findNearestSitSpot(playerPos.x, playerPos.y, playerPos.z);
+      if (nearSeat) {
+        seatedSpot = nearSeat;
+        sitLockGrace = 0.45;
+        activeAudio?.playDialogueBlip();
+        activeHud?.showToast(`🪑 Seated at ${nearSeat.name} — Look around & enjoy the view! Move or press [T] to stand.`);
+        return;
+      }
+      // 7th-Floor Cloud Nine Summit Rooftop Fire-Pit -> Ultra-Chill Vibe!
+      if (playerPos.y > SPIRE_FLOORS[6] - 1.5 && Math.hypot(playerPos.x - SPIRE_CENTER.x, playerPos.z - SPIRE_CENTER.z) < 6.5) {
+        skySpire.triggerRooftopChill();
+        activeAudio?.playStarBells();
+        activeHud?.showToast('☁️ CLOUD NINE ROOFTOP — Warm embers drift toward Asteroid B-612 & the laughing stars.');
+        return;
+      }
+      // 1st-Floor Lucky Static Casino -> Spin Neon Slots & Jackpot Wheel!
+      if (playerPos.y < 2.5 && Math.hypot(playerPos.x - SPIRE_CENTER.x, playerPos.z - SPIRE_CENTER.z) < 5.5) {
+        const msg = skySpire.triggerCasinoSpin();
+        activeAudio?.playVendingJingle();
+        activeHud?.showToast(msg);
+        return;
+      }
+      // 3rd-Floor Rooftop Pirate Broadcast Console -> Pulse the Static Sky!
+      if (playerPos.y > FLOOR_3_Y - 1.2 && Math.hypot(playerPos.x - -10.2, playerPos.z - -12.8) < 3.6) {
+        interiors.triggerSignalPulse();
+        narrative.pulsedRooftopSignal = true;
+        activeAudio?.playSignalPulse();
+        activeHud?.showToast('📡 PIRATE TX 88.4 MHz — Rain parts across Sector 9! Look up at the golden star-bells!');
+        return;
+      }
+      // 2nd-Floor Deckard's Rain Loft Esper Photo Terminal
+      if (playerPos.y > FLOOR_2_Y - 1.0 && playerPos.y < FLOOR_3_Y - 1.0 && Math.hypot(playerPos.x - -10.2, playerPos.z - -13.9) < 3.4) {
+        activeAudio?.playCrtClick();
+        activeHud?.showToast('🔍 ESPER SCAN: "Enhance 224 to 176... Polygon seam confirmed at Block 32."');
+        return;
+      }
+      if (playerPos.y < 2.2 && Math.hypot(playerPos.x - (NOODLE_BAR_POS.x + 2.6), playerPos.z - NOODLE_BAR_POS.z) < 3.6) {
+        city.playerNoodleBowl.visible = true;
+        narrative.orderedNoodles = true;
+        activeAudio?.playNoodleOrder();
+        activeHud?.showToast('Chef Kenta slides a steaming bowl of White Dragon miso onto the counter!');
+      } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - ANALOG_SHOP_POS.x, playerPos.z - ANALOG_SHOP_POS.z) < 4.2) {
+        crtChannel = (crtChannel + 1) % city.crtTextures.length;
+        const m = city.mainCrtScreen.material as THREE.MeshBasicMaterial;
+        m.map = city.crtTextures[crtChannel];
+        m.needsUpdate = true;
+        activeAudio?.playCrtClick();
+        activeHud?.showToast(`Analog Ghost CRT tuned to Channel ${crtChannel + 1}`);
+      } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - CONBINI_POS.x, playerPos.z - CONBINI_POS.z) < 4.2) {
+        vendingGlowTimer = 4.4;
+        activeAudio?.playVendingJingle();
+        activeHud?.showToast('Gekko 24H dispenses a glowing holographic drink!');
+      }
+    };
+
+    const redrawBusSign = (label: string, clockLabel: string, weather: string) => {
+      const key = `${label}|${clockLabel}|${weather}`;
+      if (key === lastBusSignText) return;
+      lastBusSignText = key;
+      const c2d = city.busSignCanvas.getContext('2d');
+      if (!c2d) return;
+      c2d.fillStyle = '#070d1c';
+      c2d.fillRect(0, 0, 512, 192);
+      c2d.strokeStyle = '#22d3ee';
+      c2d.lineWidth = 6;
+      c2d.strokeRect(6, 6, 500, 180);
+      c2d.fillStyle = '#5eead4';
+      c2d.font = 'bold 26px monospace';
+      c2d.fillText('LINE 09 • ELECTRO-TROLLEY', 24, 46);
+      c2d.fillStyle = label === 'BOARDING NOW' ? '#fb7185' : '#fde047';
+      c2d.font = 'bold 42px monospace';
+      c2d.fillText(label, 24, 108);
+      c2d.fillStyle = '#94a3b8';
+      c2d.font = '20px monospace';
+      c2d.fillText(`${clockLabel}  •  ${weather}  •  STOP: SECTOR 09`, 24, 158);
+      city.busSignTex.needsUpdate = true;
+    };
+
+    // Active-only audio, sleek Neo-Tokyo HUD, iPhone controls & [F] NPC dialogue cycling
+    ctx.onActivate(() => {
+      activeAudio = createNeoTokyoAudio();
+      activeHud = createNeoTokyoHud({
+        iphoneMode: perf.isIPhone,
+        touchControls: perf.enableTouchControls,
+        onTalk: triggerTalkOrInteract,
+        onToggleWeather: () => {
+          activeAudio?.unlock();
+          weatherOverride = weatherOverride === 'auto' ? 'static' : weatherOverride === 'static' ? 'downpour' : 'auto';
+          const label = weatherOverride === 'static' ? '📺 Static' : weatherOverride === 'downpour' ? '🌧️ Rain' : '🌧️ Auto';
+          activeHud?.showToast(
+            weatherOverride === 'static'
+              ? 'Rain clouds parted — look up at the dead-channel static sky!'
+              : weatherOverride === 'downpour'
+                ? 'Acid rain downpour locked on!'
+                : 'Dynamic weather cycle resumed.',
+          );
+          return label;
+        },
+        onShiftTime: () => {
+          activeAudio?.unlock();
+          timeOffsetSec += 40;
+          const preview = sampleWorldCycle(lastElapsed + timeOffsetSec);
+          activeHud?.showToast(`Shifted Sector 9 clock to ${preview.period.replace('_', ' ')} (${preview.clockLabel})`);
+          return preview.period === 'HAZY_DAY'
+            ? '☀️ Day'
+            : preview.period === 'MIDNIGHT'
+              ? '🌙 Night'
+              : preview.period === 'DUSK'
+                ? '🌆 Dusk'
+                : '🌅 Dawn';
+        },
+        onToggleEco: () => {
+          activeAudio?.unlock();
+          ecoSaver = !ecoSaver;
+          activeHud?.showToast(
+            ecoSaver
+              ? 'iPhone Eco Saver ON — half rain particle load for max battery.'
+              : 'iPhone 17e Balanced Mode restored.',
+          );
+          return ecoSaver;
+        },
       });
 
+      if (perf.isIPhone) {
+        activeHud.showToast('⚡ iPhone Performant Mode active • Left stick: Move · Drag: Look · Tap right buttons');
+      }
+
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-        const k = e.key.toLowerCase();
-        if (k === 'm' && !activeArcade?.isOpen()) {
-          activeAudio?.unlock();
-          if (activeAudio) activeHud?.setMuteState(activeAudio.toggleMute());
-        } else if ((k === 'e' || k === 't') && !activeArcade?.isOpen()) {
-          handleAction();
-        }
+        if (e.code !== 'KeyT' || e.repeat) return;
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        triggerTalkOrInteract();
       };
-      const onPointerUnlock = () => activeAudio?.unlock();
       window.addEventListener('keydown', onKeyDown);
-      window.addEventListener('pointerdown', onPointerUnlock, { passive: true });
 
       return () => {
         window.removeEventListener('keydown', onKeyDown);
-        window.removeEventListener('pointerdown', onPointerUnlock);
-        activeArcade?.dispose();
-        activeArcade = null;
         activeAudio?.dispose();
         activeAudio = null;
         activeHud?.dispose();
@@ -476,138 +737,444 @@ export default defineRoom('doug-cassette-station', {
       };
     });
 
-    const dummy = new THREE.Object3D();
-
-    ctx.onUpdate((dt, elapsed) => {
+    const update = (dt: number, elapsed: number) => {
       const safeDt = Math.min(dt, 0.1);
-      const playerPos = ctx.player ? ctx.player.position : null;
-      const isPreview = !playerPos;
-      frameTick++;
+      lastElapsed = elapsed;
+      const playerPos = ctx.player?.position ?? null;
 
-      // Throttle 4x while sitting in the background room window (near-0% GPU/CPU!)
-      if (isPreview && frameTick % 4 !== 0) {
-        rainMesh.visible = false;
-        return;
+      if (perf.isIPhone && dt > 0 && dt < 0.5) {
+        fpsAccum += dt;
+        fpsFrames++;
+        if (fpsAccum >= 0.75) {
+          liveFps = Math.min(120, Math.round(fpsFrames / fpsAccum));
+          fpsAccum = 0;
+          fpsFrames = 0;
+        }
       }
 
-      const simDt = isPreview ? Math.min(safeDt * 4, 0.1) : safeDt;
+      // 1. Sample Day/Night Cycle & Dynamic Rain / Static Sky (with iPhone toggles & 3F Pirate Signal Pulse!)
+      const rawCycle = sampleWorldCycle(elapsed + timeOffsetSec);
+      const signalPulse = interiors.getSignalPulse01();
+      const baseCycle = weatherOverride === 'auto'
+        ? rawCycle
+        : weatherOverride === 'static'
+          ? { ...rawCycle, weather: 'STATIC_BREAK' as const, rainIntensity: 0.04, staticReveal: 0.96 }
+          : { ...rawCycle, weather: 'DOWNPOUR' as const, rainIntensity: 0.96, staticReveal: 0.28 };
+      const cycle = signalPulse > 0.05
+        ? {
+            ...baseCycle,
+            weather: 'STATIC_BREAK' as const,
+            rainIntensity: baseCycle.rainIntensity * (1 - signalPulse * 0.92),
+            staticReveal: Math.min(1, baseCycle.staticReveal + signalPulse * 0.75),
+          }
+        : baseCycle;
+      sky.uDaylight.value = cycle.daylight;
+      sky.uRain.value = cycle.rainIntensity;
+      sky.uStaticReveal.value = cycle.staticReveal;
+      street.uRain.value = cycle.rainIntensity;
+      street.uDaylight.value = cycle.daylight;
+      signAtlas.uDaylight.value = cycle.daylight;
 
-      // Step Tokyo Underground Subway Train (East -> West along Z = -18.2, Y = -4.2)
-      stepSubwayTrain(subwayState, simDt);
-      if (subwayState.arrivedEvent && playerPos && playerPos.y < 1.5) {
-        activeAudio?.playSubwayChime();
+      const underground = playerPos !== null && playerPos.y < -1.5;
+      if (underground) {
+        fog.color.copy(fogColorSub);
+        fog.density = 0.032 + perf.fogDensityBoost;
+        hemi.intensity = 0.22;
+        keyLight.intensity = 0.14;
+      } else {
+        fogColorTmp.copy(fogColorNight).lerp(fogColorDay, cycle.daylight * 0.72);
+        fog.color.copy(fogColorTmp);
+        fog.density = 0.0155 + perf.fogDensityBoost + cycle.rainIntensity * 0.0085;
+        hemi.intensity = 0.34 + cycle.daylight * 0.24;
+        keyLight.intensity = 0.38 + cycle.daylight * 0.34;
+      }
+      activeAudio?.setRainLevel(underground ? cycle.rainIntensity * 0.22 : cycle.rainIntensity);
+
+      // Modulate shop neon sign brightness subtly by shop schedule
+      const shopIds: ShopId[] = ['noodles', 'optics', 'analog', 'conbini'];
+      for (const sid of shopIds) {
+        const sched = getShopSchedule(sid, cycle.period);
+        const lum = Math.min(1, 0.72 + sched.signIntensity * 0.24);
+        city.shopSignMats[sid].color.setRGB(lum, lum, lum);
       }
 
-      // Step Street-Level Electro-Streetcar (East -> West along Z = -3.2, Y = 0)
+      // 2. Step Boardable Electro-Punk Trolley running PERPENDICULAR (East -> West along X) + Polygon Dissolve!
       prevTrolleyX = trolleyState.x;
-      stepTrolley(trolleyState, simDt);
-      world.trolleyGroup.position.set(trolleyState.x, 0, TROLLEY_TRACK_Z);
-      world.applyTrolleyDissolve(
-        trolleyState.phase === 'OFFSCREEN'
-          ? { solidOpacity: 0, wireOpacity: 0, visible: false }
-          : computeDissolveFactors(trolleyState.x),
-      );
+      if (sitLockGrace > 0) sitLockGrace = Math.max(0, sitLockGrace - safeDt);
+      stepTrolley(trolleyState, safeDt);
+      city.trolley.group.position.set(trolleyState.x, 0, TROLLEY_TRACK_Z);
+      if (city.trolley.doorLeft) city.trolley.doorLeft.position.x = -0.60 - trolleyState.doorOpen * 1.18;
+      if (city.trolley.doorRight) city.trolley.doorRight.position.x = 0.60 + trolleyState.doorOpen * 1.18;
+
+      if (trolleyState.arrivedEvent) {
+        boardedNoticeShown = false;
+      }
+      if (playerPos && trolleyState.phase === 'BOARDING' && isInsideTrolleyCabin(playerPos.x, playerPos.y, playerPos.z)) {
+        if (!boardedNoticeShown) {
+          boardedNoticeShown = true;
+          activeHud?.showToast('🚋 Inside Line 09 Electro-Punk Trolley! Press [T] / tap 🪑 Sit to ride away!');
+        }
+      }
+      if (trolleyState.departedEvent && playerPos && (seatedInTrolley || isInsideTrolleyCabin(playerPos.x, playerPos.y, playerPos.z))) {
+        ridingTrolley = true;
+        activeAudio?.playTrolleyBell();
+        activeHud?.showToast('🚋 Doors locked! Riding Line 09 Westward toward the Block 32 Polygon Boundary...');
+      }
+      if (trolleyState.phase === 'OFFSCREEN') {
+        ridingTrolley = false;
+        seatedInTrolley = false;
+      }
+
+      const trolleyDissolve = trolleyState.phase === 'OFFSCREEN'
+        ? { solidOpacity: 0, wireOpacity: 0, visible: false }
+        : computeDissolveFactors(trolleyState.x);
+      city.trolley.applyDissolve(trolleyDissolve);
+
+      // Electric pantograph crackle sparks while trolley is moving!
+      const sparkMat = city.trolley.sparkMesh.material as THREE.MeshBasicMaterial;
+      const sparkFlash = trolleyState.speed > 0.5 && Math.sin(elapsed * 37.0) > 0.72;
+      sparkMat.opacity = sparkFlash ? 0.92 : 0;
+      city.trolley.sparkMesh.rotation.y = elapsed * 14;
+
+      if (trolleyState.arrivedEvent) {
+        activeAudio?.playTrolleyBell();
+        activeHud?.showToast('Line 09 Electro-Punk Trolley boarding at the Sector 9 stop!');
+      }
+      redrawBusSign(trolleyStatusLabel(trolleyState), cycle.clockLabel, cycle.weather.replace('_', ' '));
+
+      // Crosswalk traffic light alternating phase every 10s (drives both signals & Cyber-Taxi yielding!)
+      const greenPhase = Math.floor(elapsed / 10) % 2 === 0;
+      for (const tl of city.trafficLights) {
+        tl.green.emissiveIntensity = greenPhase ? 2.1 : 0.12;
+        tl.red.emissiveIntensity = greenPhase ? 0.12 : 2.1;
+      }
+
+      // 3. Street Life, Interiors, Static Spire, Cyber-Taxis & Underhive (throttled in preview & underground!)
+      const pY = ctx.player ? ctx.player.position.y : 0;
+      const inUnderground = pY < -2.2;
+      const isPreview = !ctx.player;
+      if (!isPreview || rainFrameTick % 4 === 0) {
+        const effDt = isPreview ? Math.min(safeDt * 4, 0.1) : safeDt;
+        if (!inUnderground || rainFrameTick % 2 === 0) {
+          streetLife.update(effDt, elapsed, cycle, trolleyState);
+          interiors.update(effDt, elapsed);
+          princeAndTraffic.update(effDt, elapsed, cycle, trolleyState, greenPhase);
+          cityDetails.update(effDt, elapsed);
+          cityDistricts.update(effDt, elapsed);
+        }
+        skySpire.update(effDt, elapsed, pY);
+        underhive.update(effDt, elapsed);
+        characterPool.syncMatrices();
+      }
+
+      // Update dual live wet-asphalt moving headlight reflection pools (Trolley + nearest Cyber-Taxi)!
       if (trolleyState.phase !== 'OFFSCREEN') {
-        street.uVehiclePos.value.set(trolleyState.x, 0, TROLLEY_TRACK_Z);
+        street.uVehiclePos.value.set(trolleyState.x - 5.2, 0, TROLLEY_TRACK_Z);
       } else {
         street.uVehiclePos.value.set(999, 0, 999);
       }
-      if (trolleyState.arrivedEvent && playerPos && playerPos.y > -1.0) {
-        activeAudio?.playTrolleyBell();
+      const taxiPool = princeAndTraffic.getNearestVehiclePool();
+      if (taxiPool) {
+        street.uTaxiPos.value.set(taxiPool.x, 0, taxiPool.z);
+      } else {
+        street.uTaxiPos.value.set(999, 0, 999);
       }
-      if (trolleyState.departedEvent && playerPos && isNearTrolleyCabin(playerPos.x, playerPos.y, playerPos.z)) {
-        ridingTrolley = true;
-        activeAudio?.playTrolleyBell();
-      }
-      if (trolleyState.phase === 'OFFSCREEN') ridingTrolley = false;
 
-      // Update elevation-gated PointLights, Subway train, vinyl turntable, 8 hidden cats & CRT flicker
-      const pY = playerPos ? playerPos.y : 0;
-      const inSubway = pY < MIDNIGHT_SUB_Y + 2.8;
-      world.setLightingElevation(pY, isPreview);
-      world.update(simDt, elapsed, subwayState, isPreview);
-
-      // Subtle atmospheric shift underground vs open rain alleys
-      fog.color.copy(inSubway ? subwayFogColor : midnightFogColor);
-      fog.density = (inSubway ? 0.011 : 0.0155) + perf.fogDensityBoost;
-      activeAudio?.setMix(0.88, inSubway);
-
-      // Steady midnight rain (hidden when underground or in preview mode!)
-      rainMesh.visible = !isPreview && !inSubway;
-      if (rainMesh.visible) {
-        rainMesh.count = RAIN_COUNT;
-        const rainTopY = Math.max(18.5, pY + 12);
-        const rainFloorY = Math.max(0.05, pY - 6);
-        for (let i = 0; i < RAIN_COUNT; i++) {
-          const r = rainDrops[i];
-          r.y -= r.speed * safeDt;
-          if (r.y < rainFloorY) {
-            r.y = rainTopY + rand() * 2.0;
-            r.x = (playerPos ? playerPos.x : 0) + (rand() - 0.5) * 38;
-            r.z = (playerPos ? playerPos.z : 0) + (rand() - 0.5) * 44;
-          }
-          dummy.position.set(r.x, r.y, r.z);
-          dummy.rotation.set(0, 0, -0.05);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          rainMesh.setMatrixAt(i, dummy.matrix);
+      // 4. Unified Zone-Pooled 3-PointLight Rig (always max 3 lights in scene, zero shader recompiles!)
+      if (isPreview) {
+        zoneLight0.intensity = 14;
+        zoneLight1.intensity = 10;
+        if (zoneLight2) zoneLight2.intensity = 8;
+      } else if (pY >= 24.0) {
+        // 7F Cloud Nine Rooftop: crackling warm fire-pit + turquoise onsen shimmer + golden starlight
+        const chill = skySpire.getChillGlow();
+        const y7 = SPIRE_FLOORS[6];
+        zoneLight0.color.set('#ffaa4c');
+        zoneLight0.position.set(SPIRE_CENTER.x, y7 + 1.8, SPIRE_CENTER.z - 0.6);
+        zoneLight0.intensity = 18 + Math.sin(elapsed * 8.0) * 2.4 + chill * 3.0;
+        zoneLight1.color.set('#2dd4bf');
+        zoneLight1.position.set(14.6, y7 + 2.2, 18.8);
+        zoneLight1.intensity = 12 + chill * 1.5;
+        if (zoneLight2) {
+          zoneLight2.color.set('#fde047');
+          zoneLight2.position.set(SPIRE_CENTER.x - 2.6, y7 + 3.2, SPIRE_CENTER.z + 2.4);
+          zoneLight2.intensity = 10;
         }
-        rainMesh.instanceMatrix.needsUpdate = true;
+      } else if (pY <= -6.0) {
+        // Sub-Level 2 Deep Geothermal Sump
+        zoneLight0.color.set('#ea580c');
+        zoneLight0.position.set(-2.5, SUB_2_Y + 3.1, 0);
+        zoneLight0.intensity = 20;
+        zoneLight1.color.set('#0d9488');
+        zoneLight1.position.set(-9.5, SUB_2_Y + 3.0, 2.0);
+        zoneLight1.intensity = 16;
+        if (zoneLight2) {
+          zoneLight2.color.set('#f59e0b');
+          zoneLight2.position.set(1.2, SUB_2_Y + 2.8, -4.2);
+          zoneLight2.intensity = 12;
+        }
+      } else if (pY < -1.5) {
+        // Sub-Level 1 Underhive Tunnels & Cistern
+        zoneLight0.color.set('#d97706');
+        zoneLight0.position.set(0, SUB_1_Y + 3.0, 0);
+        zoneLight0.intensity = 16;
+        zoneLight1.color.set('#0d9488');
+        zoneLight1.position.set(6.4, SUB_1_Y + 2.8, 17.8);
+        zoneLight1.intensity = 15;
+        if (zoneLight2) {
+          zoneLight2.color.set('#c2410c');
+          zoneLight2.position.set(-12.4, SUB_1_Y + 2.8, -1.0);
+          zoneLight2.intensity = 14;
+        }
+      } else {
+        // Street Level & 2F/3F Sky-Bridges
+        zoneLight0.color.set('#ff8c38');
+        zoneLight0.position.set(NOODLE_BAR_POS.x + 2.4, 2.7, NOODLE_BAR_POS.z);
+        zoneLight0.intensity = perf.isIPhone ? 22 : 20;
+        zoneLight1.color.set('#ffa95c');
+        zoneLight1.position.set(0, 6.2, 0);
+        zoneLight1.intensity = perf.isIPhone ? 18 : 17;
+        if (zoneLight2) {
+          zoneLight2.color.set('#14b8a6');
+          zoneLight2.position.set(BUS_STOP_POS.x, 2.8, BUS_STOP_POS.z + 1.2);
+          zoneLight2.intensity = 14;
+        }
       }
 
-      // Footstep puddle ripples, Block 32 polygon-glitch reset & minimal contextual HUD
+      // 4B. 100% GPU-Animated Rain Streaks (0.00 ms CPU per frame!)
+      rainFrameTick++;
+      rainMesh.visible = !isPreview && !inUnderground && cycle.rainIntensity > 0.04;
+      if (rainMesh.visible) {
+        gpuRain.uRain.value = ecoSaver ? cycle.rainIntensity * 0.6 : cycle.rainIntensity;
+        gpuRain.uAnchorY.value = Math.max(0, pY - 2.0);
+        rainMesh.count = ecoSaver ? Math.floor(RAIN_COUNT * 0.5) : RAIN_COUNT;
+      }
+
+      // 5. Ambient Neo-Tokyo Details: Instanced Sky Koi, Holo-Optics & Mochi-X
+      for (let i = 0; i < kois.length; i++) {
+        const k = kois[i];
+        const a = elapsed * k.speed * k.dir + k.phase;
+        const kx = k.cx + Math.cos(a) * k.rx;
+        const kz = k.cz + Math.sin(a) * k.rz;
+        const ky = k.y + Math.sin(a * 2.0) * 0.55;
+        dummy.position.set(kx, ky, kz);
+        dummy.rotation.set(0, Math.atan2(-Math.sin(a) * k.rx * k.dir, Math.cos(a) * k.rz * k.dir), 0);
+        dummy.scale.setScalar(k.scale);
+        dummy.updateMatrix();
+        koiInstMesh.setMatrixAt(i, dummy.matrix);
+      }
+      koiInstMesh.instanceMatrix.needsUpdate = true;
+      city.holoOptics.forEach((eye, i) => {
+        eye.rotation.y = -Math.PI / 2 + Math.sin(elapsed * 1.3 + i) * 0.45;
+      });
+      city.opticsDrone.position.y = 2.15 + Math.sin(elapsed * 2.4) * 0.22;
+      city.opticsDrone.rotation.y = elapsed * 0.9;
+      if (city.catMochiTail) {
+        city.catMochiTail.rotation.y = 0.3 + Math.sin(elapsed * 2.6) * 0.22;
+      }
+
+      // 6. Player-Reactive Puddles, Shops, Easter Eggs & NPC Dialogue!
+      street.uRippleAge.value = Math.min(10, street.uRippleAge.value + safeDt);
+      crtCooldown = Math.max(0, crtCooldown - safeDt);
+      vendingCooldown = Math.max(0, vendingCooldown - safeDt);
+      vendingGlowTimer = Math.max(0, vendingGlowTimer - safeDt);
+      noodleCooldown = Math.max(0, noodleCooldown - safeDt);
+
+      if (dematFlash > 0) dematFlash = Math.max(0, dematFlash - safeDt * 0.95);
+
       if (playerPos) {
         street.uPlayerPos.value.copy(playerPos);
-        street.uRippleAge.value = Math.min(10, street.uRippleAge.value + safeDt);
-        if (Math.abs(playerPos.y) < 0.4 && Math.hypot(playerPos.x - lastFootX, playerPos.z - lastFootZ) > 1.35) {
-          lastFootX = playerPos.x;
-          lastFootZ = playerPos.z;
-          street.uRippleOrigin.value.set(playerPos.x, playerPos.z);
-          street.uRippleAge.value = 0;
-        }
-
-        if (dematFlash > 0) dematFlash = Math.max(0, dematFlash - safeDt * 1.35);
-        const bound = computePlayerBoundaryFactor(playerPos.x, playerPos.z);
-        const effDemat = Math.max(bound.dematerialize01, dematFlash);
-        const shellOp = Math.min(0.9, effDemat * 0.85);
-        dematShell.visible = shellOp > 0.03;
-        if (dematShell.visible) {
-          const j = Math.sin(elapsed * 42) * 0.07 * effDemat;
-          dematShell.position.set(playerPos.x + j, playerPos.y + 1.25, playerPos.z - j);
-          dematInner.rotation.set(elapsed * 1.6, elapsed * 2.2, 0);
-          dematOuter.rotation.set(-elapsed * 1.1, -elapsed * 1.7, 0);
-          dematInnerMat.opacity = shellOp;
-          dematOuterMat.opacity = shellOp * 0.7;
-        }
-        activeHud?.setGlitchOverlay(effDemat, dematFlash);
-        activeHud?.setElevationAndTrains(playerPos.y, subwayState.phase, trolleyState.phase);
-
-        if (activeArcade?.isOpen()) {
-          activeHud?.setPrompt(null);
-        } else {
-          const cab = findNearestArcadeCabinet(playerPos.x, playerPos.y, playerPos.z);
-          if (cab) {
-            activeHud?.setPrompt(`🕹️ [E] PLAY ${cab.title} — ${cab.subtitle}`, () => openCabinet(cab));
-          } else if (ridingTrolley) {
-            activeHud?.setPrompt('🚋 RIDING STREETCAR WEST • [E] STEP OFF', handleAction);
-          } else if (trolleyState.phase === 'BOARDING' && isNearTrolleyCabin(playerPos.x, playerPos.y, playerPos.z)) {
-            activeHud?.setPrompt('🚋 [E] BOARD MIDNIGHT STREETCAR', handleAction);
-          } else {
-            activeHud?.setPrompt(null);
+        const moved = Math.hypot(playerPos.x - prevStepX, playerPos.z - prevStepZ);
+        prevStepX = playerPos.x;
+        prevStepZ = playerPos.z;
+        if (playerPos.y < 0.28) {
+          stepAccum += moved;
+          if (stepAccum > 2.2) {
+            stepAccum = 0;
+            street.uRippleOrigin.value.set(playerPos.x, playerPos.z);
+            street.uRippleAge.value = 0;
+            activeAudio?.playPuddleStep();
           }
         }
+
+        // Track narrative discovery when player climbs up to Deckard's 2F Rain Loft!
+        if (!narrative.visitedLoft && playerPos.y > FLOOR_2_Y - 0.6 && playerPos.x < -5.8 && playerPos.z < -7.2) {
+          narrative.visitedLoft = true;
+          activeHud?.showToast('Entered Deckard\'s 2nd-Floor Rain Loft — inspect the Esper Terminal or climb to 3F Roof!');
+        }
+
+        // Block 32 Boundary Polygon Dematerialization Visuals (works on foot, flying AND riding the trolley!)
+        const boundary = computePlayerBoundaryFactor(ridingTrolley ? trolleyState.x : playerPos.x, playerPos.z);
+        const rideFade = ridingTrolley ? Math.max(0, Math.min(1, (-trolleyState.x - 19.5) / 11.5)) : 0;
+        const effectiveDemat = Math.max(boundary.dematerialize01, rideFade);
+        const shellOp = Math.max(effectiveDemat * 0.92, dematFlash * 0.9);
+        playerDematShell.visible = shellOp > 0.03;
+        if (playerDematShell.visible) {
+          const jitter = Math.sin(elapsed * 43.0) * 0.08 * effectiveDemat;
+          playerDematShell.position.set(playerPos.x + jitter, playerPos.y + 1.25, playerPos.z - jitter);
+          dematInner.rotation.set(elapsed * 1.6, elapsed * 2.4, elapsed * 0.9);
+          dematOuter.rotation.set(-elapsed * 1.1, -elapsed * 1.8, elapsed * 1.3);
+          const sc = 1.0 + Math.sin(elapsed * 29.0) * 0.06 * effectiveDemat;
+          playerDematShell.scale.setScalar(sc);
+          playerDematMat.opacity = shellOp;
+          playerDematOuterMat.opacity = shellOp * 0.72;
+        }
+        activeHud?.setDematerializeOverlay(effectiveDemat, dematFlash);
+
+        // Order steaming noodles at White Dragon counter!
+        if (noodleCooldown <= 0 && playerPos.y > -1.0 && playerPos.y < 2.0 && Math.hypot(playerPos.x - (NOODLE_BAR_POS.x + 2.6), playerPos.z - NOODLE_BAR_POS.z) < 2.2) {
+          noodleCooldown = 10;
+          if (!city.playerNoodleBowl.visible) {
+            city.playerNoodleBowl.visible = true;
+            narrative.orderedNoodles = true;
+            activeAudio?.playNoodleOrder();
+            activeHud?.showToast('Chef Kenta slides a steaming bowl of White Dragon miso onto the counter!');
+          }
+        }
+
+        // Cycle CRT monitor channel inside/outside Analog Ghost!
+        if (crtCooldown <= 0 && playerPos.y > -1.0 && playerPos.y < 2.0 && Math.hypot(playerPos.x - ANALOG_SHOP_POS.x, playerPos.z - ANALOG_SHOP_POS.z) < 3.2) {
+          crtCooldown = 3.5;
+          crtChannel = (crtChannel + 1) % city.crtTextures.length;
+          const m = city.mainCrtScreen.material as THREE.MeshBasicMaterial;
+          m.map = city.crtTextures[crtChannel];
+          m.needsUpdate = true;
+          activeAudio?.playCrtClick();
+        }
+
+        // Dispense holographic drinks inside Gekko Mart 24H!
+        if (vendingCooldown <= 0 && playerPos.y > -1.0 && playerPos.y < 2.0 && Math.hypot(playerPos.x - (CONBINI_POS.x + 1.2), playerPos.z - CONBINI_POS.z) < 3.0) {
+          vendingCooldown = 5.5;
+          vendingGlowTimer = 4.4;
+          activeAudio?.playVendingJingle();
+        }
+
+        // Discover all 14 Hidden Blade Runner, Necromunda & Little Prince Secrets!
+        for (const egg of EASTER_EGGS) {
+          if (!foundEggs.has(egg.id) && Math.hypot(playerPos.x - egg.x, playerPos.y - egg.y, playerPos.z - egg.z) < 2.1) {
+            foundEggs.add(egg.id);
+            narrative.secretsFound = foundEggs.size;
+            if (egg.id === 'b612-glass-rose' || egg.id === 'box-with-sheep' || egg.id === 'golden-scarf-note' || egg.id === 'clock-orrery-key' || egg.id === 'underhive-cistern-pearl') {
+              activeAudio?.playStarBells();
+            } else {
+              activeAudio?.playEasterEggChime();
+            }
+            activeHud?.showToast(`SECRET (${foundEggs.size}/${EASTER_EGGS.length}) ${egg.name}: ${egg.lore}`);
+          }
+        }
+
+        // Find nearest talkable NPC in 3D across street + all 7 Static Spire biomes + Little Prince cast!
+        let nearest: TalkableNpc | null = null;
+        let bestDist = 3.2;
+        for (const npc of allNpcs) {
+          const p = npc.getPosition();
+          const d = Math.hypot(playerPos.x - p.x, (playerPos.y - p.y) * 1.4, playerPos.z - p.z);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = npc;
+          }
+        }
+        activeNpc = nearest;
+        if (nearest) {
+          const idx = npcLineIndex.get(nearest.id) ?? 0;
+          const lineText = nearest.getLine
+            ? nearest.getLine(cycle, narrative, idx)
+            : nearest.lines[idx];
+          activeHud?.setDialogue(
+            nearest,
+            nearest.getRoutine(cycle, trolleyState),
+            lineText,
+            idx,
+            nearest.lines.length,
+          );
+          activeHud?.setNearbyInteractLabel(nearest.id === 'renard-b612' ? '🦊 Tame Fox' : `💬 ${nearest.name}`);
+        } else {
+          activeHud?.setDialogue(null, '', '', 0, 0);
+          const nearSeat = findNearestSitSpot(playerPos.x, playerPos.y, playerPos.z);
+          const onStreetLevel = playerPos.y > -1.0 && playerPos.y < 2.2;
+          if (seatedSpot || (seatedInTrolley && trolleyState.phase === 'BOARDING')) {
+            activeHud?.setNearbyInteractLabel('🧍 Stand');
+          } else if (isNearRoseShrine(playerPos.x, playerPos.y, playerPos.z)) {
+            activeHud?.setNearbyInteractLabel('🌹 Tend Rose');
+          } else if (Math.abs(playerPos.y - SUB_CISTERN_POS.y) < 1.8 && Math.hypot(playerPos.x - SUB_CISTERN_POS.x, playerPos.z - SUB_CISTERN_POS.z) < 3.0) {
+            activeHud?.setNearbyInteractLabel('💧 Aquifer');
+          } else if (Math.abs(playerPos.y - SUB_TURBINE_VALVE_POS.y) < 1.8 && Math.hypot(playerPos.x - SUB_TURBINE_VALVE_POS.x, playerPos.z - SUB_TURBINE_VALVE_POS.z) < 2.8) {
+            activeHud?.setNearbyInteractLabel('⚙️ Vent Valve');
+          } else if (onStreetLevel && Math.hypot(playerPos.x - -6.0, playerPos.z - 19.6) < 2.6) {
+            activeHud?.setNearbyInteractLabel('☎️ Dial B-612');
+          } else if (onStreetLevel && Math.hypot(playerPos.x - DESERT_WELL_POS.x, playerPos.z - DESERT_WELL_POS.z) < 2.6) {
+            activeHud?.setNearbyInteractLabel('🪣 Draw Water');
+          } else if (onStreetLevel && Math.hypot(playerPos.x - TAKOYAKI_CART_POS.x, playerPos.z - TAKOYAKI_CART_POS.z) < 2.7) {
+            activeHud?.setNearbyInteractLabel('🐙 Takoyaki');
+          } else if (onStreetLevel && Math.hypot(playerPos.x - SYNTH_BUSKER_POS.x, playerPos.z - SYNTH_BUSKER_POS.z) < 2.7) {
+            activeHud?.setNearbyInteractLabel('🎹 Tip Busker');
+          } else if (onStreetLevel && Math.hypot(playerPos.x - STAR_POSTBOX_POS.x, playerPos.z - STAR_POSTBOX_POS.z) < 2.7) {
+            activeHud?.setNearbyInteractLabel('📮 Mail B-612');
+          } else if (isInsideTrolleyCabin(playerPos.x, playerPos.y, playerPos.z) && !seatedInTrolley) {
+            activeHud?.setNearbyInteractLabel('🪑 Sit & Ride');
+          } else if (nearSeat) {
+            activeHud?.setNearbyInteractLabel('🪑 Sit');
+          } else if (playerPos.y > SPIRE_FLOORS[6] - 1.5 && Math.hypot(playerPos.x - SPIRE_CENTER.x, playerPos.z - SPIRE_CENTER.z) < 6.5) {
+            activeHud?.setNearbyInteractLabel('🔥 Chill Vibe');
+          } else if (onStreetLevel && Math.hypot(playerPos.x - SPIRE_CENTER.x, playerPos.z - SPIRE_CENTER.z) < 5.5) {
+            activeHud?.setNearbyInteractLabel('🎰 Spin');
+          } else if (playerPos.y > FLOOR_3_Y - 1.2 && Math.hypot(playerPos.x - -10.2, playerPos.z - -12.8) < 3.6) {
+            activeHud?.setNearbyInteractLabel('📡 Pulse Sky');
+          } else if (playerPos.y > FLOOR_2_Y - 1.0 && playerPos.y < FLOOR_3_Y - 1.0 && Math.hypot(playerPos.x - -10.2, playerPos.z - -13.9) < 3.4) {
+            activeHud?.setNearbyInteractLabel('🔍 Scan Esper');
+          } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - (NOODLE_BAR_POS.x + 2.6), playerPos.z - NOODLE_BAR_POS.z) < 3.6) {
+            activeHud?.setNearbyInteractLabel('🍜 Order');
+          } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - ANALOG_SHOP_POS.x, playerPos.z - ANALOG_SHOP_POS.z) < 4.2) {
+            activeHud?.setNearbyInteractLabel('📺 Tune CRT');
+          } else if (playerPos.y < 2.2 && Math.hypot(playerPos.x - CONBINI_POS.x, playerPos.z - CONBINI_POS.z) < 4.2) {
+            activeHud?.setNearbyInteractLabel('🥤 Vend');
+          } else {
+            activeHud?.setNearbyInteractLabel(null);
+          }
+        }
+
+        // Overheard Sims NPC-to-NPC live conversation snippet when standing within 7.5m!
+        const chat = streetLife.getActiveChatter();
+        if (chat && !nearest && Math.hypot(playerPos.x - chat.x, playerPos.y - chat.y, playerPos.z - chat.z) < 7.5) {
+          activeHud?.setOverheardChatter(chat.line);
+        } else {
+          activeHud?.setOverheardChatter(null);
+        }
+      } else {
+        street.uPlayerPos.value.set(0, -100, 0);
+        playerDematShell.visible = false;
+        activeNpc = null;
+        activeHud?.setDialogue(null, '', '', 0, 0);
+        activeHud?.setOverheardChatter(null);
+        activeHud?.setDematerializeOverlay(0, 0);
+        activeHud?.setNearbyInteractLabel(null);
       }
-    });
+
+      // Spin vending drink holos & pulse easter egg halos
+      city.vendingDrinkHolos.forEach((h, i) => {
+        h.visible = vendingGlowTimer > 0;
+        if (h.visible) {
+          h.rotation.y = elapsed * 2.4 + i;
+          h.position.y = 0.96 + Math.sin(elapsed * 3.5 + i) * 0.08;
+        }
+      });
+      city.easterEggVisuals.forEach((ev, i) => {
+        const discovered = foundEggs.has(ev.id);
+        ev.halo.scale.setScalar(discovered ? 1.4 + Math.sin(elapsed * 3.2) * 0.14 : 0.95 + Math.sin(elapsed * 2.2 + i) * 0.08);
+      });
+
+      activeHud?.updateStatus(cycle, trolleyState, foundEggs.size, EASTER_EGGS.length, perf.isIPhone ? liveFps : undefined);
+    };
+
+    // Initial pose before first render
+    update(0, 0);
+    ctx.onUpdate(update);
 
     ctx.onDispose(() => {
-      activeArcade?.dispose();
-      activeAudio?.dispose();
-      activeHud?.dispose();
-      disposeMidnightAssets(assets);
-      res.dispose();
       ctx.scene.environment = null;
-      ctx.scene.fog = null;
-      root.removeFromParent();
+      ctx.scene.remove(root);
+      disposeBlenderAssets(blenderAssets);
+      res.dispose();
     });
   },
 });

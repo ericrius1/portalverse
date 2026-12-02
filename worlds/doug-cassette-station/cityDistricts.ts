@@ -16,8 +16,10 @@ import type { IPhonePerformanceProfile } from './iphoneMode';
 import {
   buildInstancedGltfGroup,
   mergeStaticMeshesInGroup,
+  type GltfInstanceCollector,
   type InstanceTransform,
 } from './perfBatch';
+import type { SignAtlasHandle } from './signAtlas';
 
 export interface CityDistrictsHandle {
   triggerTakoyakiOrder: () => string;
@@ -160,6 +162,8 @@ export async function buildExpandedCityDistricts(
   pbr: CityPbrMaterialPack,
   solids: { boxes: SolidBox[]; cylinders: SolidCylinder[] },
   perf: IPhonePerformanceProfile,
+  signAtlas?: SignAtlasHandle,
+  gltfCollector?: GltfInstanceCollector,
 ): Promise<CityDistrictsHandle> {
   const rand = seededRandom(2049612);
   const sScale = perf.signScale;
@@ -299,32 +303,75 @@ export async function buildExpandedCityDistricts(
       addBox(bGroup, 0.12, 1.65, d - 1.6, faceSign * (w * 0.5 + 0.02), fy + 1.05, 0, f % 2 === 0 ? pbr.facade : (spec.trimMat ?? amberGlow));
     }
 
-    // Glowing street-facing storefront sign banner
+    // Glowing street-facing storefront sign banner (packed into SignAtlas!)
     if (spec.bannerLines) {
-      const bTex = makeDistrictSign(res, 384, 128, '#080a10', spec.bannerBorder ?? '#0e7490', spec.bannerLines, sScale);
-      const bMesh = new THREE.Mesh(
-        res.geo(new THREE.PlaneGeometry(Math.min(5.2, d - 0.8), 1.35)),
-        res.mat(new THREE.MeshBasicMaterial({ map: bTex })),
-      );
-      bMesh.position.set(faceSign * (w * 0.5 + 0.14), 3.95, 0);
-      bMesh.rotation.y = faceSign > 0 ? Math.PI / 2 : -Math.PI / 2;
-      bGroup.add(bMesh);
+      if (signAtlas) {
+        signAtlas.addSignMesh(bGroup, {
+          width: 384,
+          height: 128,
+          bg: '#080a10',
+          border: spec.bannerBorder ?? '#0e7490',
+          accent: spec.bannerBorder ?? '#0e7490',
+          style: 'neon-marquee',
+          lines: spec.bannerLines,
+        }, {
+          worldW: Math.min(5.2, d - 0.8),
+          worldH: 1.35,
+          x: faceSign * (w * 0.5 + 0.14),
+          y: 3.95,
+          z: 0,
+          ry: faceSign > 0 ? Math.PI / 2 : -Math.PI / 2,
+          emissive: 1.25,
+          flickerAmt: 0.22,
+        });
+      } else {
+        const bTex = makeDistrictSign(res, 384, 128, '#080a10', spec.bannerBorder ?? '#0e7490', spec.bannerLines, sScale);
+        const bMesh = new THREE.Mesh(
+          res.geo(new THREE.PlaneGeometry(Math.min(5.2, d - 0.8), 1.35)),
+          res.mat(new THREE.MeshBasicMaterial({ map: bTex })),
+        );
+        bMesh.position.set(faceSign * (w * 0.5 + 0.14), 3.95, 0);
+        bMesh.rotation.y = faceSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+        bGroup.add(bMesh);
+      }
     }
 
     // Projecting vertical kanji neon blade sign overhanging sidewalk
     if (spec.bladeKanji) {
       const [kanji, c1, c2] = spec.bladeKanji;
-      const kTex = makeDistrictSign(res, 128, 384, '#07090e', c1, [
-        { text: kanji[0] ?? '九', color: c1, size: 62, y: 92 },
-        { text: kanji[1] ?? '区', color: c2, size: 62, y: 196 },
-        { text: kanji[2] ?? '24H', color: '#cbd5e1', size: 32, y: 310 },
-      ], sScale);
-      const blade = new THREE.Mesh(
-        res.geo(new THREE.BoxGeometry(0.18, 4.6, 1.35)),
-        res.mat(new THREE.MeshBasicMaterial({ map: kTex })),
-      );
-      blade.position.set(faceSign * (w * 0.5 + 0.9), Math.min(spec.height - 2.4, 7.6), d * 0.25);
-      bGroup.add(blade);
+      const bx = faceSign * (w * 0.5 + 0.9);
+      const by = Math.min(spec.height - 2.4, 7.6);
+      const bz = d * 0.25;
+      if (signAtlas) {
+        addBox(bGroup, 0.16, 4.6, 1.35, bx, by, bz, darkTrimMat);
+        const kRect = signAtlas.registerSign({
+          width: 128,
+          height: 384,
+          bg: '#07090e',
+          border: c1,
+          accent: c2,
+          style: 'kanban-vertical',
+          lines: [
+            { text: kanji[0] ?? '九', color: c1, size: 62, y: 92 },
+            { text: kanji[1] ?? '区', color: c2, size: 62, y: 196 },
+            { text: kanji[2] ?? '24H', color: '#cbd5e1', size: 32, y: 310 },
+          ],
+        });
+        signAtlas.addSignQuad(bGroup, kRect, { worldW: 1.32, worldH: 4.54, x: bx + 0.095, y: by, z: bz, ry: Math.PI / 2, emissive: 1.35, flickerAmt: 0.28 });
+        signAtlas.addSignQuad(bGroup, kRect, { worldW: 1.32, worldH: 4.54, x: bx - 0.095, y: by, z: bz, ry: -Math.PI / 2, emissive: 1.35, flickerAmt: 0.28 });
+      } else {
+        const kTex = makeDistrictSign(res, 128, 384, '#07090e', c1, [
+          { text: kanji[0] ?? '九', color: c1, size: 62, y: 92 },
+          { text: kanji[1] ?? '区', color: c2, size: 62, y: 196 },
+          { text: kanji[2] ?? '24H', color: '#cbd5e1', size: 32, y: 310 },
+        ], sScale);
+        const blade = new THREE.Mesh(
+          res.geo(new THREE.BoxGeometry(0.18, 4.6, 1.35)),
+          res.mat(new THREE.MeshBasicMaterial({ map: kTex })),
+        );
+        blade.position.set(bx, by, bz);
+        bGroup.add(blade);
+      }
     }
 
     // Rooftop silhouette props
@@ -559,21 +606,39 @@ export async function buildExpandedCityDistricts(
     roofFeature: 'hvac-bank',
   });
   // Giant glowing floating holographic Koi banner overhanging North Avenue!
-  const holoKoiBanner = new THREE.Mesh(
-    res.geo(new THREE.PlaneGeometry(5.6, 2.2)),
-    res.mat(new THREE.MeshBasicMaterial({
-      map: makeDistrictSign(res, 384, 160, '#070a1c', '#f43f5e', [
-        { text: '✦ CYBER KOI • PLAY 24H ✦', color: '#fb7185', size: 28, y: 60 },
-        { text: 'SYNTHWAVE • B-612 SOUNDTRACK', color: '#22d3ee', size: 20, y: 112 },
-      ], sScale),
-      transparent: true,
-      opacity: 0.84,
-      side: THREE.DoubleSide,
-    })),
-  );
-  holoKoiBanner.position.set(-4.3, 12.6, 0);
-  holoKoiBanner.rotation.y = -Math.PI / 2;
-  arcadeBldg.add(holoKoiBanner);
+  let holoKoiBanner: THREE.Mesh;
+  if (signAtlas) {
+    const koiMat = signAtlas.createIsolatedMaterial({ transparent: true, opacity: 0.86, doubleSide: true });
+    holoKoiBanner = signAtlas.addSignMesh(arcadeBldg, {
+      width: 384,
+      height: 160,
+      bg: '#070a1c',
+      border: '#f43f5e',
+      accent: '#22d3ee',
+      style: 'arcade-crt',
+      icon: 'arcade',
+      lines: [
+        { text: '✦ CYBER KOI • PLAY 24H ✦', color: '#fb7185', size: 26, y: 58 },
+        { text: 'SYNTHWAVE • B-612 SOUNDTRACK', color: '#22d3ee', size: 19, y: 112 },
+      ],
+    }, { worldW: 5.6, worldH: 2.2, x: -4.3, y: 12.6, z: 0, ry: -Math.PI / 2, materialOverride: koiMat });
+  } else {
+    holoKoiBanner = new THREE.Mesh(
+      res.geo(new THREE.PlaneGeometry(5.6, 2.2)),
+      res.mat(new THREE.MeshBasicMaterial({
+        map: makeDistrictSign(res, 384, 160, '#070a1c', '#f43f5e', [
+          { text: '✦ CYBER KOI • PLAY 24H ✦', color: '#fb7185', size: 28, y: 60 },
+          { text: 'SYNTHWAVE • B-612 SOUNDTRACK', color: '#22d3ee', size: 20, y: 112 },
+        ], sScale),
+        transparent: true,
+        opacity: 0.84,
+        side: THREE.DoubleSide,
+      })),
+    );
+    holoKoiBanner.position.set(-4.3, 12.6, 0);
+    holoKoiBanner.rotation.y = -Math.PI / 2;
+    arcadeBldg.add(holoKoiBanner);
+  }
 
   // 2D. Terminal 09 Transit Substation & Water Tower (NE Exit Flank)
   const subBldg = buildHeroBuilding({
@@ -604,16 +669,32 @@ export async function buildExpandedCityDistricts(
   }
   addBox(g, 10.8, 0.28, 0.36, 0, 5.38, -28.2, pbr.steel);
   addBox(g, 10.8, 0.08, 0.4, 0, 5.2, -28.2, pinkGlow);
-  const exitBannerTex = makeDistrictSign(res, 640, 128, '#100716', '#f43f5e', [
-    { text: '▲ NEXT PORTAL • SECTOR 09 NORTH EXIT ▲', color: '#fb7185', size: 24, y: 44 },
-    { text: 'LOOK UP AT ONE OF THE STARS — IT WILL BE LAUGHING FOR YOU', color: '#fde047', size: 16, y: 92 },
-  ], sScale);
-  const exitBoard = new THREE.Mesh(
-    res.geo(new THREE.PlaneGeometry(8.8, 1.4)),
-    res.mat(new THREE.MeshBasicMaterial({ map: exitBannerTex, side: THREE.DoubleSide })),
-  );
-  exitBoard.position.set(0, 6.2, -28.2);
-  g.add(exitBoard);
+  if (signAtlas) {
+    signAtlas.addSignMesh(g, {
+      width: 640,
+      height: 128,
+      bg: '#100716',
+      border: '#f43f5e',
+      accent: '#fde047',
+      style: 'wayfinder',
+      icon: 'star-mail',
+      lines: [
+        { text: '▲ NEXT PORTAL • SECTOR 09 NORTH EXIT ▲', color: '#fb7185', size: 24, y: 44 },
+        { text: 'LOOK UP AT ONE OF THE STARS — IT WILL BE LAUGHING FOR YOU', color: '#fde047', size: 16, y: 92 },
+      ],
+    }, { worldW: 8.8, worldH: 1.4, x: 0, y: 6.2, z: -28.2, emissive: 1.3, flickerAmt: 0.12 });
+  } else {
+    const exitBannerTex = makeDistrictSign(res, 640, 128, '#100716', '#f43f5e', [
+      { text: '▲ NEXT PORTAL • SECTOR 09 NORTH EXIT ▲', color: '#fb7185', size: 24, y: 44 },
+      { text: 'LOOK UP AT ONE OF THE STARS — IT WILL BE LAUGHING FOR YOU', color: '#fde047', size: 16, y: 92 },
+    ], sScale);
+    const exitBoard = new THREE.Mesh(
+      res.geo(new THREE.PlaneGeometry(8.8, 1.4)),
+      res.mat(new THREE.MeshBasicMaterial({ map: exitBannerTex, side: THREE.DoubleSide })),
+    );
+    exitBoard.position.set(0, 6.2, -28.2);
+    g.add(exitBoard);
+  }
 
   // Overhead glowing paper lantern cables crisscrossing the North Avenue!
   const lanternGeo = res.geo(new THREE.SphereGeometry(0.18, 8, 6));
@@ -683,14 +764,30 @@ export async function buildExpandedCityDistricts(
     top.position.set(0.95, 0.57, sz);
     takoGroup.add(leg, top);
   }
-  const takoSignTex = makeDistrictSign(res, 256, 96, '#1a060a', '#fb7185', [
-    { text: 'たこ焼 TAKOYAKI', color: '#fde047', size: 24, y: 36 },
-    { text: 'SIZZLING ¥450 • [T] ORDER', color: '#fb7185', size: 15, y: 72 },
-  ], sScale);
-  const takoSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.64)), res.mat(new THREE.MeshBasicMaterial({ map: takoSignTex, side: THREE.DoubleSide })));
-  takoSign.position.set(0.75, 2.68, 0);
-  takoSign.rotation.y = Math.PI / 2;
-  takoGroup.add(takoSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(takoGroup, {
+      width: 256,
+      height: 96,
+      bg: '#1a060a',
+      border: '#fb7185',
+      accent: '#fde047',
+      style: 'menu-board',
+      icon: 'takoyaki',
+      lines: [
+        { text: 'たこ焼 TAKOYAKI', color: '#fde047', size: 23, y: 36 },
+        { text: 'SIZZLING ¥450 • [T] ORDER', color: '#fb7185', size: 15, y: 72 },
+      ],
+    }, { worldW: 1.85, worldH: 0.64, x: 0.75, y: 2.68, z: 0, ry: Math.PI / 2, emissive: 1.25, flickerAmt: 0.1 });
+  } else {
+    const takoSignTex = makeDistrictSign(res, 256, 96, '#1a060a', '#fb7185', [
+      { text: 'たこ焼 TAKOYAKI', color: '#fde047', size: 24, y: 36 },
+      { text: 'SIZZLING ¥450 • [T] ORDER', color: '#fb7185', size: 15, y: 72 },
+    ], sScale);
+    const takoSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.85, 0.64)), res.mat(new THREE.MeshBasicMaterial({ map: takoSignTex, side: THREE.DoubleSide })));
+    takoSign.position.set(0.75, 2.68, 0);
+    takoSign.rotation.y = Math.PI / 2;
+    takoGroup.add(takoSign);
+  }
   g.add(takoGroup);
   spawnSteam(TAKOYAKI_CART_POS.x + 0.1, takoY + 1.18, TAKOYAKI_CART_POS.z, 3);
   solids.boxes.push({ minX: TAKOYAKI_CART_POS.x - 0.78, maxX: TAKOYAKI_CART_POS.x + 0.78, minZ: TAKOYAKI_CART_POS.z - 1.25, maxZ: TAKOYAKI_CART_POS.z + 1.25, minY: 0, maxY: 2.5 });
@@ -703,14 +800,29 @@ export async function buildExpandedCityDistricts(
   addBox(cabGroup, 0.18, 2.9, 0.18, 0.35, 1.45, 1.0, pbr.steel);
   addBox(cabGroup, 1.35, 0.12, 2.5, 0, 2.88, 0, pbr.steel);
   addBox(cabGroup, 1.38, 0.06, 2.52, 0, 2.82, 0, goldGlow);
-  const cabTex = makeDistrictSign(res, 192, 128, '#141005', '#fbbf24', [
-    { text: 'TAXI 乗場', color: '#fde047', size: 28, y: 44 },
-    { text: 'SPINNER STAND', color: '#38bdf8', size: 17, y: 92 },
-  ], sScale);
-  const cabSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.3, 0.82)), res.mat(new THREE.MeshBasicMaterial({ map: cabTex, side: THREE.DoubleSide })));
-  cabSign.position.set(-0.62, 2.25, 0);
-  cabSign.rotation.y = -Math.PI / 2;
-  cabGroup.add(cabSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(cabGroup, {
+      width: 192,
+      height: 128,
+      bg: '#141005',
+      border: '#fbbf24',
+      accent: '#38bdf8',
+      style: 'wayfinder',
+      lines: [
+        { text: 'TAXI 乗場', color: '#fde047', size: 28, y: 44 },
+        { text: 'SPINNER STAND', color: '#38bdf8', size: 17, y: 92 },
+      ],
+    }, { worldW: 1.3, worldH: 0.82, x: -0.62, y: 2.25, z: 0, ry: -Math.PI / 2, emissive: 1.2, flickerAmt: 0.14 });
+  } else {
+    const cabTex = makeDistrictSign(res, 192, 128, '#141005', '#fbbf24', [
+      { text: 'TAXI 乗場', color: '#fde047', size: 28, y: 44 },
+      { text: 'SPINNER STAND', color: '#38bdf8', size: 17, y: 92 },
+    ], sScale);
+    const cabSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.3, 0.82)), res.mat(new THREE.MeshBasicMaterial({ map: cabTex, side: THREE.DoubleSide })));
+    cabSign.position.set(-0.62, 2.25, 0);
+    cabSign.rotation.y = -Math.PI / 2;
+    cabGroup.add(cabSign);
+  }
   g.add(cabGroup);
   solids.boxes.push({ minX: 5.55, maxX: 6.35, minZ: 31.1, maxZ: 33.3, minY: 0, maxY: 2.9 });
 
@@ -758,14 +870,30 @@ export async function buildExpandedCityDistricts(
   }
   // Curbside listening bench (matches north-busker-bench!)
   addBox(buskGroup, 0.52, 0.46, 1.4, -0.75, 0.23, 1.6, pbr.wood);
-  const buskSignTex = makeDistrictSign(res, 224, 96, '#0d061c', '#a855f7', [
-    { text: 'SYNTH BUSKER LIVE', color: '#e9d5ff', size: 20, y: 34 },
-    { text: '[T] TIP & BOOST EQ', color: '#22d3ee', size: 16, y: 70 },
-  ], sScale);
-  const buskSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.3, 0.54)), res.mat(new THREE.MeshBasicMaterial({ map: buskSignTex, side: THREE.DoubleSide })));
-  buskSign.position.set(0.25, 1.32, -1.05);
-  buskSign.rotation.y = -Math.PI / 2;
-  buskGroup.add(buskSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(buskGroup, {
+      width: 224,
+      height: 96,
+      bg: '#0d061c',
+      border: '#a855f7',
+      accent: '#22d3ee',
+      style: 'neon-marquee',
+      icon: 'synth',
+      lines: [
+        { text: 'SYNTH BUSKER LIVE', color: '#e9d5ff', size: 19, y: 34 },
+        { text: '[T] TIP & BOOST EQ', color: '#22d3ee', size: 15, y: 70 },
+      ],
+    }, { worldW: 1.3, worldH: 0.54, x: 0.25, y: 1.32, z: -1.05, ry: -Math.PI / 2, emissive: 1.25, flickerAmt: 0.16 });
+  } else {
+    const buskSignTex = makeDistrictSign(res, 224, 96, '#0d061c', '#a855f7', [
+      { text: 'SYNTH BUSKER LIVE', color: '#e9d5ff', size: 20, y: 34 },
+      { text: '[T] TIP & BOOST EQ', color: '#22d3ee', size: 16, y: 70 },
+    ], sScale);
+    const buskSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.3, 0.54)), res.mat(new THREE.MeshBasicMaterial({ map: buskSignTex, side: THREE.DoubleSide })));
+    buskSign.position.set(0.25, 1.32, -1.05);
+    buskSign.rotation.y = -Math.PI / 2;
+    buskGroup.add(buskSign);
+  }
   g.add(buskGroup);
   solids.boxes.push({ minX: SYNTH_BUSKER_POS.x - 0.35, maxX: SYNTH_BUSKER_POS.x + 0.65, minZ: SYNTH_BUSKER_POS.z - 1.45, maxZ: SYNTH_BUSKER_POS.z + 0.85, minY: 0, maxY: 1.5 });
 
@@ -828,14 +956,31 @@ export async function buildExpandedCityDistricts(
     bloom.position.set(-0.08, 1.24, fz);
     postGroup.add(bucket, bloom);
   }
-  const postSignTex = makeDistrictSign(res, 224, 96, '#1a060e', '#fb7185', [
-    { text: 'B-612 STAR-MAIL', color: '#fde047', size: 22, y: 34 },
-    { text: 'ROSES & [T] POST CARD', color: '#fb7185', size: 15, y: 70 },
-  ], sScale);
-  const postSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.45, 0.58)), res.mat(new THREE.MeshBasicMaterial({ map: postSignTex, side: THREE.DoubleSide })));
-  postSign.position.set(-0.55, 2.55, -0.55);
-  postSign.rotation.y = -Math.PI / 2;
-  postGroup.add(postBody, postCap, postSlot, postSign);
+  if (signAtlas) {
+    signAtlas.addSignMesh(postGroup, {
+      width: 224,
+      height: 96,
+      bg: '#1a060e',
+      border: '#fb7185',
+      accent: '#fde047',
+      style: 'art-poster',
+      icon: 'rose',
+      lines: [
+        { text: 'B-612 STAR-MAIL', color: '#fde047', size: 21, y: 34 },
+        { text: 'ROSES & [T] POST CARD', color: '#fb7185', size: 14, y: 70 },
+      ],
+    }, { worldW: 1.45, worldH: 0.58, x: -0.55, y: 2.55, z: -0.55, ry: -Math.PI / 2, emissive: 1.2, flickerAmt: 0.08 });
+    postGroup.add(postBody, postCap, postSlot);
+  } else {
+    const postSignTex = makeDistrictSign(res, 224, 96, '#1a060e', '#fb7185', [
+      { text: 'B-612 STAR-MAIL', color: '#fde047', size: 22, y: 34 },
+      { text: 'ROSES & [T] POST CARD', color: '#fb7185', size: 15, y: 70 },
+    ], sScale);
+    const postSign = new THREE.Mesh(res.geo(new THREE.PlaneGeometry(1.45, 0.58)), res.mat(new THREE.MeshBasicMaterial({ map: postSignTex, side: THREE.DoubleSide })));
+    postSign.position.set(-0.55, 2.55, -0.55);
+    postSign.rotation.y = -Math.PI / 2;
+    postGroup.add(postBody, postCap, postSlot, postSign);
+  }
   g.add(postGroup);
   solids.boxes.push({ minX: STAR_POSTBOX_POS.x - 0.45, maxX: STAR_POSTBOX_POS.x + 0.78, minZ: STAR_POSTBOX_POS.z - 1.55, maxZ: STAR_POSTBOX_POS.z + 1.32, minY: 0, maxY: 2.3 });
 
@@ -990,8 +1135,13 @@ export async function buildExpandedCityDistricts(
       });
     }
   }
-  g.add(buildInstancedGltfGroup(assets.hiveTenement.scene, tenementTransforms, 'instanced-hive-tenements'));
-  g.add(buildInstancedGltfGroup(assets.tower.scene, towerTransforms, 'instanced-boundary-ziggurats'));
+  if (gltfCollector) {
+    gltfCollector.hiveTenement.push(...tenementTransforms);
+    gltfCollector.tower.push(...towerTransforms);
+  } else {
+    g.add(buildInstancedGltfGroup(assets.hiveTenement.scene, tenementTransforms, 'instanced-hive-tenements'));
+    g.add(buildInstancedGltfGroup(assets.tower.scene, towerTransforms, 'instanced-boundary-ziggurats'));
+  }
 
   // 4C. GPU-INSTANCED SCULPTED BLENDER INDUSTRIAL UTILITY CLUSTERS (12 Alley & Sidewalk Props -> 7 draw calls!)
   const utilitySpots: ReadonlyArray<[number, number, number]> = [
@@ -1023,7 +1173,11 @@ export async function buildExpandedCityDistricts(
       maxY: uy + 1.7,
     });
   }
-  g.add(buildInstancedGltfGroup(assets.utilityCluster.scene, utilTransforms, 'instanced-street-utilities'));
+  if (gltfCollector) {
+    gltfCollector.utilityCluster.push(...utilTransforms);
+  } else {
+    g.add(buildInstancedGltfGroup(assets.utilityCluster.scene, utilTransforms, 'instanced-street-utilities'));
+  }
 
   await breathe();
 
@@ -1157,9 +1311,12 @@ export async function buildExpandedCityDistricts(
     ...skyStreaks.map(s => s.mesh),
     ...localSteam.map(p => p.mesh),
   ]);
+  const districtSkipMats = new Set<THREE.Material>([workBeaconMat, weldSparkMat, beaconMat]);
+  if (signAtlas) districtSkipMats.add(signAtlas.material);
   mergeStaticMeshesInGroup(g, res, {
     skipObjects: animatedDistrictObjs,
-    skipMaterials: new Set<THREE.Material>([workBeaconMat, weldSparkMat, beaconMat]),
+    skipMaterials: districtSkipMats,
+    foldSolidColors: true,
   });
 
   // Interactive burst timers
