@@ -196,9 +196,27 @@ export interface HopperResident {
   role: string;
   faction: FactionId;
   mood: ResidentMood;
-  reverieCharge: number; // 0..100; hits 100 -> Painterly Reverie forges an artifact!
+  reverieCharge: number; // 0..100; hits 100 -> Painterly Reverie (Fey Mood) forges an artifact!
   grudgeAgainst: string | null;
+  allyName: string | null;
   artifactsForged: number;
+  traits: string[];
+  likes: string;
+  dislikes: string;
+  currentActivity: string;
+  memories: string[];
+  latestUtterance: string;
+  utteranceTimer: number;
+  reverieAuraTimer: number;
+}
+
+export type DialogueAction = 'gossip' | 'inspire' | 'mediate' | 'case';
+
+export interface DialogueOutcome {
+  resident: HopperResident;
+  reply: string;
+  triggeredReverie: boolean;
+  forgedArtifact: ForgedHopperArtifact | null;
 }
 
 export interface ForgedHopperArtifact {
@@ -237,26 +255,26 @@ export interface HopperStoryState {
 }
 
 const ARTIFACT_TITLES = [
-  'Study in Cadmium & Emerald No. 14',
-  'Nocturne of the Third Avenue El',
+  'Study in Jade Neon & Rain No. 14',
+  'Nocturne of the Kowloon El-Train',
   'Salt Light on Empty Pine',
-  'Corner Counter at 2:15 AM',
-  'Venetian Red Brick in Low Sun',
-  'Velvet Alcove, First Balcony',
+  'Corner Cha Chaan Teng at 2:15 AM',
+  'Venetian Red Brick Under Magenta Glass',
+  'Velvet Alcove, Golden Phoenix Balcony',
   'Three Scarlet Globes Before Pines',
-  'Parallelogram of Atlantic Gold',
+  'Parallelogram of Victoria Harbour Gold',
   'Steam Gauge in Brick Shadow',
-  'Celadon Cup Above Greenwich Ave',
-  'Sandstone Setback at Blue Hour',
-  'Fresnel Prism Over Cape Cod Roofs',
+  'Celadon Cup Above Neon Avenue',
+  'Sandstone Setback at Wan Chai Dusk',
+  'Fresnel Prism Over Neon Roofs',
 ] as const;
 
 const PIGMENT_PALETTES = [
-  'cadmium yellow, viridian glass & burnt umber',
-  'Prussian blue, zinc white & raw sienna',
-  'Venetian red, ochre earth & lampblack',
-  'cobalt violet, Naples yellow & Payne’s grey',
-  'crimson alizarin, tarnished brass & ivory',
+  'cadmium yellow, neon viridian & burnt umber',
+  'electric magenta, Prussian blue & zinc white',
+  'Venetian red, lantern vermilion & lampblack',
+  'cobalt violet, Naples yellow & harbour cyan',
+  'crimson alizarin, tarnished brass & jade glass',
 ] as const;
 
 function nextRand(state: HopperStoryState): number {
@@ -291,22 +309,204 @@ export function createHopperStoryEngine(seed = 1942): HopperStoryState {
       { id: 'harbor-watch', name: 'Harbor Watch', motto: 'Keep the Fresnel turning', standing: 15 },
     ],
     residents: [
-      { id: 'artie', name: 'Arthur "Artie" Finch', role: 'Nighthawks Counterman', faction: 'diner-regulars', mood: 'contemplative', reverieCharge: 42, grudgeAgainst: null, artifactsForged: 0 },
-      { id: 'clara', name: 'Clara Vance', role: 'Palace Theatre Usherette', faction: 'village-painters', mood: 'inspired', reverieCharge: 68, grudgeAgainst: null, artifactsForged: 0 },
-      { id: 'corrigan', name: 'Det. Hal Corrigan', role: 'Precinct 14 Night Desk', faction: 'precinct-14', mood: 'brooding', reverieCharge: 30, grudgeAgainst: 'Arthur "Artie" Finch', artifactsForged: 0 },
-      { id: 'mabel', name: 'Mabel Cho', role: '2F Chop Suey Hostess', faction: 'diner-regulars', mood: 'contemplative', reverieCharge: 55, grudgeAgainst: null, artifactsForged: 0 },
-      { id: 'salter', name: 'Capt. Owen Salter', role: 'Cape Cod Lightkeeper', faction: 'harbor-watch', mood: 'inspired', reverieCharge: 74, grudgeAgainst: null, artifactsForged: 0 },
-      { id: 'sidney', name: 'Sidney Bell', role: 'Third Ave El Conductor', faction: 'el-conductors', mood: 'restless', reverieCharge: 48, grudgeAgainst: 'Det. Hal Corrigan', artifactsForged: 0 },
-      { id: 'nora', name: 'Nora Gallagher', role: 'Architectural Etcher', faction: 'village-painters', mood: 'inspired', reverieCharge: 81, grudgeAgainst: null, artifactsForged: 0 },
-      { id: 'ezra', name: 'Ezra Kline', role: 'Mobilgas Night Attendant', faction: 'harbor-watch', mood: 'contemplative', reverieCharge: 36, grudgeAgainst: null, artifactsForged: 0 },
+      {
+        id: 'nora',
+        name: 'Nora Gallagher',
+        role: 'Neon Sign Painter & Etcher',
+        faction: 'village-painters',
+        mood: 'inspired',
+        reverieCharge: 88,
+        grudgeAgainst: null,
+        allyName: 'Mei-Ling Wong',
+        artifactsForged: 0,
+        traits: ['Obsessed with neon reflections', 'On the brink of a Fey Mood', 'Quick sketcher'],
+        likes: 'jade glass tubes, wet asphalt streaks, warm rain',
+        dislikes: 'dim alleyways, smudged charcoal',
+        currentActivity: 'Sketching overhanging 80s neon signs near the entrance',
+        memories: ['Arrived at Greenwich & Mong Kok corner with fresh copperplate ink'],
+        latestUtterance: 'Look at that jade & magenta rain—one good spark and I will paint a masterwork!',
+        utteranceTimer: 16,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'corrigan',
+        name: 'Det. Hal Corrigan',
+        role: 'Precinct 14 Night Desk',
+        faction: 'precinct-14',
+        mood: 'brooding',
+        reverieCharge: 34,
+        grudgeAgainst: 'Arthur "Artie" Finch',
+        allyName: 'Inspector Raymond Lau',
+        artifactsForged: 0,
+        traits: ['Stubborn', 'Suspicious of alibis', 'Drinks black coffee'],
+        likes: 'raincoats, neon pawnbroker shadows, tidy case files',
+        dislikes: 'cold coffee, witnesses who look away',
+        currentActivity: 'Watching the entrance avenue & nursing a grudge against Artie',
+        memories: ['Spotted a silver cigarette case vanish near the diner at 1:48 AM'],
+        latestUtterance: 'Artie Finch knows more about that 1:48 AM alibi than he is letting on...',
+        utteranceTimer: 14,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'sidney',
+        name: 'Sidney Bell',
+        role: 'Third Ave El Conductor',
+        faction: 'el-conductors',
+        mood: 'restless',
+        reverieCharge: 52,
+        grudgeAgainst: 'Det. Hal Corrigan',
+        allyName: 'Mabel Cho',
+        artifactsForged: 0,
+        traits: ['Punctual to the second', 'Hums jazz rhythms', 'Loves brass ticket punches'],
+        likes: 'iron viaduct sparks, red paper lanterns, on-time shuttles',
+        dislikes: 'police delays on the platform',
+        currentActivity: 'Checking the El timetable beneath the 2F Lantern Footbridge',
+        memories: ['Punched forty-two crescent transfers on the midnight express'],
+        latestUtterance: 'Corrigan held my train three minutes! Tell him the El waits for nobody.',
+        utteranceTimer: 12,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'mabel',
+        name: 'Mabel Cho',
+        role: 'Kowloon Tea & 2F Chop Suey Hostess',
+        faction: 'diner-regulars',
+        mood: 'contemplative',
+        reverieCharge: 62,
+        grudgeAgainst: null,
+        allyName: 'Arthur "Artie" Finch',
+        artifactsForged: 0,
+        traits: ['Gracious', 'Remembers every regular’s tea', 'Collector of celadon'],
+        likes: 'jasmine steam, Cantonese radio jazz, red-and-gold lanterns',
+        dislikes: 'rushed dinners, loud sirens',
+        currentActivity: 'Greeting midnight strollers outside Early Sunday Row',
+        memories: ['Brewed a fresh pot of oolong upstairs in the 2F Chop Suey parlor'],
+        latestUtterance: 'Come up the stairs to 2F Chop Suey—the tea is hot and the neon is glowing!',
+        utteranceTimer: 15,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'clara',
+        name: 'Clara Vance',
+        role: 'Golden Phoenix / Palace Usherette',
+        faction: 'village-painters',
+        mood: 'inspired',
+        reverieCharge: 72,
+        grudgeAgainst: null,
+        allyName: 'Nora Gallagher',
+        artifactsForged: 0,
+        traits: ['Daydreamer', 'Photographic memory for faces', 'Soft-spoken'],
+        likes: 'cinema marquees, Wong Kar-wai crimson drapes, rain on glass',
+        dislikes: 'burned-out marquee bulbs',
+        currentActivity: 'Watching late-show patrons beneath the glowing cinema marquee',
+        memories: ['Saw a grey fedora hurry past the crimson drapes toward the Brass Helix'],
+        latestUtterance: 'The late show just started—every shadow in this street is a frame of film.',
+        utteranceTimer: 13,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'artie',
+        name: 'Arthur "Artie" Finch',
+        role: 'Nighthawks & Cha Chaan Teng Counterman',
+        faction: 'diner-regulars',
+        mood: 'contemplative',
+        reverieCharge: 48,
+        grudgeAgainst: 'Det. Hal Corrigan',
+        allyName: 'Mabel Cho',
+        artifactsForged: 0,
+        traits: ['Steady hands', 'Knows every midnight secret', 'Polishes urns constantly'],
+        likes: 'milk tea, hot coffee, emerald neon glare',
+        dislikes: 'detectives poking around his counter',
+        currentActivity: 'Taking a rain-soaked breather outside Phillies Nighthawks Diner',
+        memories: ['Slid a damp IND subway stub under the corner saucer'],
+        latestUtterance: 'Fresh coffee and Hong Kong milk tea inside—don’t mind Corrigan glaring at me.',
+        utteranceTimer: 10,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'meiling',
+        name: 'Mei-Ling Wong',
+        role: 'Mong Kok Neon Glassblower',
+        faction: 'village-painters',
+        mood: 'inspired',
+        reverieCharge: 79,
+        grudgeAgainst: null,
+        allyName: 'Nora Gallagher',
+        artifactsForged: 0,
+        traits: ['Master tube-bender', 'Fearless on scaffolds', 'Laughs easily'],
+        likes: 'argon blue, neon coral, midnight street noodles',
+        dislikes: 'flickering transformers',
+        currentActivity: 'Tuning the magenta & cyan neon transformers at 14th St crossing',
+        memories: ['Bent a fresh dragons-and-lanterns tube for the 2F footbridge'],
+        latestUtterance: 'Just lit the new Kowloon signs—look how the wet street catches the pink!',
+        utteranceTimer: 11,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'salter',
+        name: 'Capt. Owen Salter',
+        role: 'Harbor Watch Lightkeeper',
+        faction: 'harbor-watch',
+        mood: 'inspired',
+        reverieCharge: 74,
+        grudgeAgainst: null,
+        allyName: 'Ezra Kline',
+        artifactsForged: 0,
+        traits: ['Weather-wise', 'Climbs 165 m without panting', 'Poetic'],
+        likes: 'Fresnel lenses, harbour foghorns, sea spray',
+        dislikes: 'missing canvases, rusted brass',
+        currentActivity: 'Surveying the wet avenue before heading up the Grand Hotel Helix',
+        memories: ['Noticed a rolled Maine seascape missing from the 165 m lighthouse easel'],
+        latestUtterance: 'Take the Brass Helix east of here—from 58 m up you can see the whole harbour!',
+        utteranceTimer: 9,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'ezra',
+        name: 'Ezra Kline',
+        role: 'Mobilgas & Late-Night Stall Attendant',
+        faction: 'harbor-watch',
+        mood: 'contemplative',
+        reverieCharge: 40,
+        grudgeAgainst: null,
+        allyName: 'Capt. Owen Salter',
+        artifactsForged: 0,
+        traits: ['Tinkerer', 'Kind to stray cats', 'Night owl'],
+        likes: 'scarlet pump globes, spruce scent, roast duck skewers',
+        dislikes: 'empty tanks after midnight',
+        currentActivity: 'Tending the glowing red pumps & steaming noodle cart',
+        memories: ['Found a turpentine-scented canvas tube beside the third scarlet pump'],
+        latestUtterance: 'Rain makes the scarlet globes shine twice as bright—careful on the subway stairs!',
+        utteranceTimer: 8,
+        reverieAuraTimer: 0,
+      },
+      {
+        id: 'raymond',
+        name: 'Inspector Raymond Lau',
+        role: 'Wan Chai Harbor Liaison',
+        faction: 'precinct-14',
+        mood: 'contemplative',
+        reverieCharge: 58,
+        grudgeAgainst: null,
+        allyName: 'Det. Hal Corrigan',
+        artifactsForged: 0,
+        traits: ['Sharp suit', 'Fluent in two cities', 'Calm under pressure'],
+        likes: 'midnight jazz, rain-washed tiled subways, crisp umbrellas',
+        dislikes: 'unsolved dispatches, broken streetlamps',
+        currentActivity: 'Monitoring the NE IND Subway entrance & harbour dispatches',
+        memories: ['Tracked a coded Sunday edition from Wan Chai to Greenwich Avenue'],
+        latestUtterance: 'Subway train pulls in below every minute—step right aboard when it docks.',
+        utteranceTimer: 7,
+        reverieAuraTimer: 0,
+      },
     ],
     artifacts: [],
     chroniclePages: initialPages,
     nextPageNumber: initialPages.length + 1,
     simClockSec: 0,
-    nextEventAtSec: 12,
+    nextEventAtSec: 4,
     rngState: seed >>> 0,
-    latestHeadline: 'Phillies Diner lamps hum against the 1942 dusk. Choose a mystery [M] or wander the pages [B].',
+    latestHeadline: '1980s neon hums over wet Greenwich Ave. Walk up & press [E] to talk with residents or [C] for the Dwarf Fortress Chronicle!',
     pendingChime: 'none',
   };
 }
@@ -444,63 +644,99 @@ export function checkSecretDiscovery(
   return null;
 }
 
+function pushMemory(r: HopperResident, entry: string): void {
+  r.memories.unshift(entry);
+  if (r.memories.length > 6) r.memories.length = 6;
+}
+
+function forgeMasterworkForResident(
+  state: HopperStoryState,
+  resident: HopperResident,
+  sparkedByPlayer = false,
+): { artifact: ForgedHopperArtifact; page: AnthologyPage } {
+  resident.reverieCharge = 14;
+  resident.mood = 'painterly-reverie';
+  resident.artifactsForged += 1;
+  resident.reverieAuraTimer = 14;
+
+  const titleBase =
+    ARTIFACT_TITLES[(state.artifacts.length + Math.floor(nextRand(state) * 3)) % ARTIFACT_TITLES.length];
+  const pigments = PIGMENT_PALETTES[state.artifacts.length % PIGMENT_PALETTES.length];
+
+  const artifact: ForgedHopperArtifact = {
+    id: `hopper-study-${state.artifacts.length + 1}`,
+    title: titleBase,
+    artistName: resident.name,
+    faction: resident.faction,
+    pigments,
+    createdAtSec: Math.round(state.simClockSec),
+  };
+  state.artifacts.push(artifact);
+
+  const faction = state.factions.find((f) => f.id === resident.faction);
+  if (faction) faction.standing = Math.min(100, faction.standing + 8);
+
+  resident.currentActivity = `FEY MOOD! Forged masterwork "${artifact.title}"`;
+  resident.latestUtterance = `⚡ FEY MOOD! I just forged "${artifact.title}" in ${pigments}!`;
+  resident.utteranceTimer = 14;
+  pushMemory(
+    resident,
+    `${sparkedByPlayer ? 'Inspired by you, forged' : 'Entered a Fey Mood and forged'} "${artifact.title}" (${pigments})`,
+  );
+
+  const body = sparkedByPlayer
+    ? `Your conversation sparked a sudden Painterly Reverie in ${resident.name} (${resident.role})! Under the buzzing 1980s neon they forged "${artifact.title}" in ${pigments}.`
+    : `${resident.name} (${resident.role}) entered a Painterly Reverie (Fey Mood) and forged "${artifact.title}" in ${pigments}. Nearby neon signs steadied in admiration.`;
+  state.latestHeadline = `⚡ FEY MOOD! ${resident.name} forged "${artifact.title}"`;
+  state.pendingChime = 'reverie';
+
+  const page = appendAnthologyPage(
+    state,
+    'reverie',
+    `Painterly Reverie · "${artifact.title}"`,
+    `${resident.name} · ${faction?.name ?? resident.faction}`,
+    body,
+  );
+  return { artifact, page };
+}
+
 /**
  * Steps the Dwarf Fortress–inspired emergent chronicle simulation:
- * updates resident moods, faction standings, grudges, and triggers "Painterly Reverie"
- * events that forge named Hopper oil-study artifacts into numbered Anthology Pages.
+ * updates resident moods, faction standings, grudges, overhead speech timers,
+ * and triggers "Painterly Reverie" (Fey Mood) events that forge named masterwork artifacts.
  */
 export function stepStoryEngine(state: HopperStoryState, dt: number): AnthologyPage | null {
   const safeDt = Math.max(0, Math.min(dt, 5));
   state.simClockSec += safeDt;
+
+  // Tick live speech bubble & Fey Mood aura timers
+  for (const r of state.residents) {
+    if (r.utteranceTimer > 0) r.utteranceTimer = Math.max(0, r.utteranceTimer - safeDt);
+    if (r.reverieAuraTimer > 0) r.reverieAuraTimer = Math.max(0, r.reverieAuraTimer - safeDt);
+  }
+
   if (state.simClockSec < state.nextEventAtSec) return null;
 
-  state.nextEventAtSec = state.simClockSec + 14 + nextRand(state) * 10;
+  state.nextEventAtSec = state.simClockSec + 9 + nextRand(state) * 6;
 
   // Charge every resident's creative inspiration subtly
   for (const r of state.residents) {
-    r.reverieCharge = Math.min(100, r.reverieCharge + 7 + nextRand(state) * 14);
+    r.reverieCharge = Math.min(100, r.reverieCharge + 6 + nextRand(state) * 12);
   }
 
-  // Pick resident with highest reverieCharge or random active actor
+  // Pick resident with highest reverieCharge >= 95 to enter a Fey Mood!
   const reverieCandidate = state.residents.find((r) => r.reverieCharge >= 95);
   if (reverieCandidate) {
-    reverieCandidate.reverieCharge = 12;
-    reverieCandidate.mood = 'painterly-reverie';
-    reverieCandidate.artifactsForged += 1;
-
-    const titleBase = ARTIFACT_TITLES[(state.artifacts.length + Math.floor(nextRand(state) * 3)) % ARTIFACT_TITLES.length];
-    const title = `${titleBase}`;
-    const pigments = PIGMENT_PALETTES[state.artifacts.length % PIGMENT_PALETTES.length];
-
-    const artifact: ForgedHopperArtifact = {
-      id: `hopper-study-${state.artifacts.length + 1}`,
-      title,
-      artistName: reverieCandidate.name,
-      faction: reverieCandidate.faction,
-      pigments,
-      createdAtSec: Math.round(state.simClockSec),
-    };
-    state.artifacts.push(artifact);
-
-    const faction = state.factions.find((f) => f.id === reverieCandidate.faction);
-    if (faction) faction.standing = Math.min(100, faction.standing + 6);
-
-    const body = `${reverieCandidate.name} (${reverieCandidate.role}) entered a Painterly Reverie and forged "${artifact.title}" in ${pigments}. All nearby lamps seemed to steady in admiration.`;
-    state.latestHeadline = `Painterly Reverie! ${reverieCandidate.name} painted "${artifact.title}"`;
-    state.pendingChime = 'reverie';
-
-    return appendAnthologyPage(
-      state,
-      'reverie',
-      `Painterly Reverie · "${artifact.title}"`,
-      `${reverieCandidate.name} · ${faction?.name ?? reverieCandidate.faction}`,
-      body,
-    );
+    return forgeMasterworkForResident(state, reverieCandidate, false).page;
   }
 
   // Otherwise generate a Dwarf Fortress–style emergent faction / grudge / mood chronicle beat
   const actor = state.residents[Math.floor(nextRand(state) * state.residents.length)];
-  const other = state.residents[(state.residents.indexOf(actor) + 1 + Math.floor(nextRand(state) * (state.residents.length - 1))) % state.residents.length];
+  const other =
+    state.residents[
+      (state.residents.indexOf(actor) + 1 + Math.floor(nextRand(state) * (state.residents.length - 1))) %
+        state.residents.length
+    ];
   const faction = state.factions.find((f) => f.id === actor.faction);
   const roll = nextRand(state);
 
@@ -508,9 +744,13 @@ export function stepStoryEngine(state: HopperStoryState, dt: number): AnthologyP
     // Emergent grudge or quiet rivalry
     actor.mood = 'brooding';
     actor.grudgeAgainst = other.name;
+    actor.currentActivity = `Nursing a grudge against ${other.name}`;
+    actor.latestUtterance = `💢 Still steamed at ${other.name} over that neon shutter argument...`;
+    actor.utteranceTimer = 11;
+    pushMemory(actor, `Grew brooding over ${other.name} blocking the neon corner view`);
     if (faction) faction.standing = Math.max(-100, faction.standing - 2);
-    const body = `${actor.name} grew brooding over ${other.name} leaving the transom shade half-drawn before golden hour, nursing a quiet neighborhood grudge.`;
-    state.latestHeadline = `Chronicle · ${actor.name} nurses a quiet grudge against ${other.name}.`;
+    const body = `${actor.name} grew brooding over ${other.name} leaving the transom shade half-drawn beneath the Hong Kong neon, nursing a neighborhood grudge.`;
+    state.latestHeadline = `💢 Grudge · ${actor.name} is fuming at ${other.name}.`;
     return appendAnthologyPage(
       state,
       'chronicle',
@@ -524,10 +764,15 @@ export function stepStoryEngine(state: HopperStoryState, dt: number): AnthologyP
     // Faction camaraderie & inspiration boost
     actor.mood = 'inspired';
     actor.grudgeAgainst = null;
-    actor.reverieCharge = Math.min(100, actor.reverieCharge + 22);
+    actor.allyName = other.name;
+    actor.reverieCharge = Math.min(100, actor.reverieCharge + 20);
+    actor.currentActivity = `Trading midnight stories with ${other.name}`;
+    actor.latestUtterance = `✨ Talked shop with ${other.name}—this neon rain gives me an idea!`;
+    actor.utteranceTimer = 11;
+    pushMemory(actor, `Shared milk tea & twilight studies with ${other.name} (+inspiration)`);
     if (faction) faction.standing = Math.min(100, faction.standing + 4);
-    const body = `Over steaming diner coffee, ${actor.name} and ${other.name} compared the diagonal shadow angles falling across the El-Train ironwork. ${faction?.name ?? 'The guild'} spirits rose.`;
-    state.latestHeadline = `Chronicle · ${actor.name} & ${other.name} share twilight studies.`;
+    const body = `Over steaming milk tea and coffee, ${actor.name} and ${other.name} compared the neon reflections across the wet asphalt. ${faction?.name ?? 'The guild'} spirits rose.`;
+    state.latestHeadline = `✨ Fellowship · ${actor.name} & ${other.name} swap neon studies.`;
     return appendAnthologyPage(
       state,
       'chronicle',
@@ -540,8 +785,12 @@ export function stepStoryEngine(state: HopperStoryState, dt: number): AnthologyP
   // Contemplative nocturnal observation
   const moods: ResidentMood[] = ['contemplative', 'restless', 'inspired'];
   actor.mood = moods[Math.floor(nextRand(state) * moods.length)];
-  const body = `${actor.name} paused beside the inlaid brass thread as the 8th Street IND local rumbled beneath the pavement, noting a fresh shift in the coastal wind.`;
-  state.latestHeadline = `Chronicle · ${actor.name} (${actor.mood}) watches the passing trains.`;
+  actor.currentActivity = `Watching the neon rain & passing trains (${actor.mood})`;
+  actor.latestUtterance = `The 8th St train rumbled right beneath my shoes—neon looks vivid tonight.`;
+  actor.utteranceTimer = 9;
+  pushMemory(actor, `Watched the rain-streaked neon glow along Greenwich Avenue`);
+  const body = `${actor.name} paused beneath the red lanterns as the 8th Street IND local rumbled beneath the pavement, noting a warm shift in the harbour wind.`;
+  state.latestHeadline = `Chronicle · ${actor.name} (${actor.mood}) watches the neon street.`;
   return appendAnthologyPage(
     state,
     'chronicle',
@@ -549,6 +798,197 @@ export function stepStoryEngine(state: HopperStoryState, dt: number): AnthologyP
     `${actor.role} · Mood: ${actor.mood}`,
     body,
   );
+}
+
+/** Builds a rich, live Dwarf Fortress greeting grounded in the resident's current state. */
+export function getResidentGreeting(state: HopperStoryState, residentId: string): string {
+  const r = state.residents.find((x) => x.id === residentId);
+  if (!r) return 'The rain hums under the neon signs.';
+
+  const parts: string[] = [];
+  if (r.mood === 'painterly-reverie') {
+    const latest = state.artifacts.filter((a) => a.artistName === r.name).at(-1);
+    parts.push(
+      latest
+        ? `Still buzzing from my Fey Mood! Have you seen "${latest.title}"? Every drop of neon rain fell right into place.`
+        : `My mind is electric—every overhanging sign feels like brushstrokes waiting to dry!`,
+    );
+  } else if (r.grudgeAgainst) {
+    parts.push(
+      `Look, I'm trying to enjoy the neon night, but ${r.grudgeAgainst} really got under my skin earlier. (${r.currentActivity}.)`,
+    );
+  } else if (r.reverieCharge >= 80) {
+    parts.push(
+      `I'm right on the edge of a Painterly Reverie (${Math.round(r.reverieCharge)}% inspiration)! Spark one more idea and I'll forge a masterwork right here on the street!`,
+    );
+  } else {
+    parts.push(r.latestUtterance || `Good evening, traveler. ${r.currentActivity}.`);
+  }
+
+  if (r.memories.length > 0) {
+    parts.push(`Lately on my mind: "${r.memories[0]}."`);
+  }
+  return parts.join(' ');
+}
+
+/**
+ * Lets the player directly interact with a Dwarf Fortress resident, visibly changing their mood,
+ * grudges, faction standing, memories, overhead speech, or sparking an immediate Fey Mood artifact!
+ */
+export function interactWithResident(
+  state: HopperStoryState,
+  residentId: string,
+  action: DialogueAction,
+): DialogueOutcome | null {
+  const r = state.residents.find((x) => x.id === residentId);
+  if (!r) return null;
+
+  const faction = state.factions.find((f) => f.id === r.faction);
+
+  if (action === 'inspire') {
+    r.reverieCharge = Math.min(100, r.reverieCharge + 28);
+    if (faction) faction.standing = Math.min(100, faction.standing + 3);
+
+    if (r.reverieCharge >= 100) {
+      const { artifact } = forgeMasterworkForResident(state, r, true);
+      return {
+        resident: r,
+        reply: `⚡ YES! That's the exact spark I needed! *Enters a Painterly Reverie* — behold "${artifact.title}", forged in ${artifact.pigments}! (${faction?.name ?? r.faction} standing rose to +${faction?.standing ?? 0}!)`,
+        triggeredReverie: true,
+        forgedArtifact: artifact,
+      };
+    }
+
+    r.mood = 'inspired';
+    r.currentActivity = `Inspired by your talk (Reverie ${Math.round(r.reverieCharge)}%)`;
+    r.latestUtterance = `✨ That's brilliant! Reverie at ${Math.round(r.reverieCharge)}%—almost there!`;
+    r.utteranceTimer = 11;
+    pushMemory(r, `You sparked their creative passion (+28% Reverie)`);
+    state.latestHeadline = `✨ ${r.name} grew inspired by your conversation (${Math.round(r.reverieCharge)}% Reverie).`;
+    state.pendingChime = 'clue';
+    return {
+      resident: r,
+      reply: `You've got a sharp eye for the light—my inspiration jumped to ${Math.round(r.reverieCharge)}%! Talk to me once more if you want to push me straight into a Fey Mood!`,
+      triggeredReverie: false,
+      forgedArtifact: null,
+    };
+  }
+
+  if (action === 'mediate') {
+    if (r.grudgeAgainst) {
+      const rivalName = r.grudgeAgainst;
+      const rival = state.residents.find((o) => o.name === rivalName);
+      r.grudgeAgainst = null;
+      r.mood = 'inspired';
+      r.allyName = rivalName;
+      r.reverieCharge = Math.min(100, r.reverieCharge + 16);
+      r.currentActivity = `Reconciled with ${rivalName}`;
+      r.latestUtterance = `🤝 You're right—life's too short to feud with ${rivalName}!`;
+      r.utteranceTimer = 12;
+      pushMemory(r, `You mediated their grudge with ${rivalName}`);
+      if (rival) {
+        if (rival.grudgeAgainst === r.name) rival.grudgeAgainst = null;
+        rival.mood = 'contemplative';
+        rival.latestUtterance = `🤝 Heard you smoothed things over with ${r.name}. Much obliged.`;
+        rival.utteranceTimer = 10;
+        pushMemory(rival, `Reconciled with ${r.name} thanks to a traveler`);
+      }
+      if (faction) faction.standing = Math.min(100, faction.standing + 6);
+      state.latestHeadline = `🤝 Truce! You mediated the grudge between ${r.name} & ${rivalName}.`;
+      state.pendingChime = 'chapter';
+      appendAnthologyPage(
+        state,
+        'chronicle',
+        `Street Reconciliation · ${r.name} & ${rivalName}`,
+        `${faction?.name ?? r.faction} · Grudge Resolved`,
+        `Under the glowing Hong Kong lanterns, you talked ${r.name} out of their grudge against ${rivalName}. Both factions took note.`,
+      );
+      return {
+        resident: r,
+        reply: `Heh... alright, maybe I was too hard on ${rivalName}. Next round of milk tea at Phillies Diner is on me. (Grudge resolved, +6 ${faction?.name ?? 'faction'} standing!)`,
+        triggeredReverie: false,
+        forgedArtifact: null,
+      };
+    }
+
+    // No active grudge: share juicy street gossip that stirs DF dynamics!
+    const target = state.residents.find((o) => o.id !== r.id && o.name !== r.allyName) ?? state.residents[0];
+    r.mood = 'restless';
+    r.grudgeAgainst = target.name;
+    r.currentActivity = `Suspicious of ${target.name} after street gossip`;
+    r.latestUtterance = `🤨 Wait—${target.name} said WHAT about the neon signs?!`;
+    r.utteranceTimer = 12;
+    pushMemory(r, `Heard spicy rumor about ${target.name} from a traveler`);
+    state.latestHeadline = `🗣️ Rumor spreads! ${r.name} now eyes ${target.name} suspiciously.`;
+    state.pendingChime = 'clue';
+    appendAnthologyPage(
+      state,
+      'chronicle',
+      `Midnight Gossip · ${r.name}`,
+      `Rivalry Sparked with ${target.name}`,
+      `A whispered rumor on neon-lit Greenwich Avenue set ${r.name} brooding over ${target.name}. The quarter's web of grudges shifts.`,
+    );
+    return {
+      resident: r,
+      reply: `Hold on—${target.name} really said that?! No wonder the quarter's been buzzing! I'll keep an eye on them... (New Dwarf Fortress rivalry sparked!)`,
+      triggeredReverie: false,
+      forgedArtifact: null,
+    };
+  }
+
+  if (action === 'case') {
+    const line = getActiveStoryline(state);
+    const step = getActiveStoryStep(state);
+    if (!step) {
+      r.latestUtterance = `Heard you cracked "${line.title}"! Switch cases with [M].`;
+      r.utteranceTimer = 9;
+      return {
+        resident: r,
+        reply: `Word travels fast under the neon—you already solved "${line.title}"! Press [M] to pick up another noir case in the quarter.`,
+        triggeredReverie: false,
+        forgedArtifact: null,
+      };
+    }
+    r.latestUtterance = `Try ${step.locationLabel}—word is there's a clue there.`;
+    r.utteranceTimer = 10;
+    pushMemory(r, `Pointed you toward "${step.title}"`);
+    return {
+      resident: r,
+      reply: `Working "${line.title}"? Head toward ${step.locationLabel}: "${step.clueText}" (Follow the stairs or ride the shuttle trains if it's on another tier!)`,
+      triggeredReverie: false,
+      forgedArtifact: null,
+    };
+  }
+
+  // 'gossip' — live quarter news from the Dwarf Fortress simulation
+  const latestChronicle = state.chroniclePages[state.chroniclePages.length - 1];
+  const grudgers = state.residents.filter((x) => x.grudgeAgainst);
+  const artCount = state.artifacts.length;
+  const newsParts: string[] = [];
+  if (latestChronicle && latestChronicle.kind !== 'chapter') {
+    newsParts.push(`Latest word on the street: ${latestChronicle.body}`);
+  } else {
+    newsParts.push(`The quarter is humming tonight—ten of us are out under the 1980s neon lanterns.`);
+  }
+  if (grudgers.length > 0) {
+    const g = grudgers[0];
+    newsParts.push(`Right now ${g.name} is nursing a grudge against ${g.grudgeAgainst}.`);
+  }
+  if (artCount > 0) {
+    const lastArt = state.artifacts[artCount - 1];
+    newsParts.push(`${artCount} masterwork(s) forged so far—most recently "${lastArt.title}" by ${lastArt.artistName}!`);
+  } else {
+    newsParts.push(`No masterworks forged yet tonight—try sparking someone's inspiration to trigger a Fey Mood!`);
+  }
+  r.latestUtterance = `💬 Caught up with a traveler about the quarter's drama.`;
+  r.utteranceTimer = 9;
+  pushMemory(r, `Chatted with you about the latest quarter chronicle`);
+  return {
+    resident: r,
+    reply: newsParts.join(' '),
+    triggeredReverie: false,
+    forgedArtifact: null,
+  };
 }
 
 export function consumePendingChime(state: HopperStoryState): HopperStoryState['pendingChime'] {

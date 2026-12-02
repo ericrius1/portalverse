@@ -1110,8 +1110,14 @@ function generateDistrict(): DistrictLayout {
               const half = shop ? 1.1 : 0.62;
               const wy0 = y0 + (shop ? 0.55 : 0.95);
               const wy1 = y0 + 2.6;
-              const lit = rng() < 0.5;
-              box(wallRect(m - half, m + half, -0.06, WALL + 0.06), wy0, wy1, lit ? 'glow' : 'glass', lit ? [0xffe3a6, 0xffd07a, 0xfff1cf, 0xc9f2dc][Math.floor(rng() * 4)] : 0x2e3b44);
+              const lit = rng() < 0.78;
+              box(
+                wallRect(m - half, m + half, -0.06, WALL + 0.06),
+                wy0,
+                wy1,
+                lit ? 'glow' : 'glass',
+                lit ? [0xffe7ad, 0xffd27e, 0xfff5d6, 0x9ef5d6, 0xffb8aa, 0xffe08a][Math.floor(rng() * 6)] : 0x3b4d5a,
+              );
               box(wallRect(m - half - 0.08, m + half + 0.08, -0.1, 0), wy0 - 0.12, wy0, 'trim');
             }
           }

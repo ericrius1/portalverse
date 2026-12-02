@@ -23,9 +23,11 @@ import { loadHopperKit, type HopperKit } from './models';
 import { clearRideableFloors } from './rideables';
 import { buildSubwayWayfinding } from './wayfinding';
 import { createRainWeather, type WetLight } from './rain';
+import { buildHkNeonStreetscape } from './hkNeon';
+import { buildHopperNpcs } from './npcs';
 import { createCitizenWalker, type CitizenWalker } from './citizenWalker';
 import { rideableFloorUnder } from './rideables';
-import type { AnthologyPage } from './storyEngine';
+import type { AnthologyPage, DialogueAction } from './storyEngine';
 import {
   checkSecretDiscovery,
   checkStoryStepProximity,
@@ -33,10 +35,18 @@ import {
   createHopperStoryEngine,
   getActiveStoryStep,
   getActiveStoryline,
+  getResidentGreeting,
+  interactWithResident,
   stepStoryEngine,
   switchStoryline,
 } from './storyEngine';
-import { createHopperAudio, createHopperHud, type HopperAudio, type HopperHud } from './audioHud';
+import {
+  createHopperAudio,
+  createHopperHud,
+  type HopperAudio,
+  type HopperHud,
+  type HopperHudDialogueState,
+} from './audioHud';
 
 const IDLE_BOOK_WANDER_SECONDS = 28;
 
@@ -105,11 +115,19 @@ export default defineRoom('eric-hopper-nighthawks', {
     const transit = buildHopperTransitAndThread(kit);
     root.add(transit.root);
 
-    // Rain by default, with wet glossy streets mirroring the lamps and windows in long streaks.
+    // 4B. 1980s Hong Kong Overhanging Neon Streetscape & Lantern Garlands
+    const hkNeon = buildHkNeonStreetscape(shaderUniforms);
+    root.add(hkNeon.root);
+
+    // 4C. Living, Walking & Talkable Dwarf Fortress Residents + Bustling Street Crowd
+    const npcs = buildHopperNpcs(kit);
+    root.add(npcs.root);
+
+    // Rain by default, with wet glossy streets mirroring the lamps, windows & 80s HK neon signs in long streaks.
     const weather = createRainWeather();
     root.add(weather.rain);
     root.updateMatrixWorld(true);
-    const wetLights: WetLight[] = [];
+    const wetLights: WetLight[] = [...hkNeon.wetLights];
     {
       const archAny = arch as unknown as { wetSurfaceMaterials?: THREE.MeshStandardNodeMaterial[] };
       const wetMats = new Set<THREE.MeshStandardNodeMaterial>(archAny.wetSurfaceMaterials ?? []);
@@ -183,10 +201,48 @@ export default defineRoom('eric-hopper-nighthawks', {
     let bookLookPitch = 0;
     let releaseBookHold: ((easeSeconds?: number) => void) | null = null;
 
-    // Active-only audio & HUD handles
+    // Active-only audio, HUD & Dwarf Fortress NPC Dialogue state
     let audio: HopperAudio | null = null;
     let hud: HopperHud | null = null;
     let hudRefreshAccum = 0;
+    let activeDialogue: HopperHudDialogueState | null = null;
+    let chronicleOpen = false;
+
+    const closeDialogue = () => {
+      activeDialogue = null;
+    };
+
+    const openTalkNearest = () => {
+      const player = ctx.player;
+      if (!player) return;
+      const nearest = npcs.findNearestTalkable(player.position.x, player.position.y, player.position.z, 6.8);
+      if (!nearest) return;
+      const resident = storyState.residents.find((r) => r.id === nearest.residentId);
+      if (!resident) return;
+      audio?.ensureStarted();
+      audio?.playJazzChime('page');
+      activeDialogue = {
+        resident,
+        reply: getResidentGreeting(storyState, resident.id),
+      };
+    };
+
+    const runDialogueAction = (action: DialogueAction) => {
+      if (!activeDialogue) return;
+      audio?.ensureStarted();
+      const outcome = interactWithResident(storyState, activeDialogue.resident.id, action);
+      if (!outcome) return;
+      activeDialogue = {
+        resident: outcome.resident,
+        reply: outcome.reply,
+      };
+      if (outcome.triggeredReverie) audio?.playJazzChime('reverie');
+      else audio?.playJazzChime('clue');
+    };
+
+    const toggleChronicle = () => {
+      chronicleOpen = !chronicleOpen;
+    };
 
 
     const stopBookWander = (easeSeconds = 0.65) => {
@@ -262,6 +318,7 @@ export default defineRoom('eric-hopper-nighthawks', {
       hud = createHopperHud({
         onToggleBookWander: () => {
           audio?.ensureStarted();
+          closeDialogue();
           toggleBookWander();
         },
         onSwitchStoryline: () => {
@@ -277,6 +334,19 @@ export default defineRoom('eric-hopper-nighthawks', {
           if (!audio) return;
           audio.ensureStarted();
           audio.setMuted(!audio.isMuted());
+        },
+        onTalkNearest: () => {
+          openTalkNearest();
+        },
+        onDialogueAction: (action) => {
+          runDialogueAction(action);
+        },
+        onCloseDialogue: () => {
+          closeDialogue();
+        },
+        onToggleChronicle: () => {
+          audio?.ensureStarted();
+          toggleChronicle();
         },
       });
 
@@ -306,7 +376,38 @@ export default defineRoom('eric-hopper-nighthawks', {
           }
         }
 
-        if (key === 'b') {
+        if (activeDialogue) {
+          if (key === 'escape') {
+            closeDialogue();
+            return;
+          }
+          if (key === '1') {
+            runDialogueAction('gossip');
+            return;
+          }
+          if (key === '2') {
+            runDialogueAction('inspire');
+            return;
+          }
+          if (key === '3') {
+            runDialogueAction('mediate');
+            return;
+          }
+          if (key === '4') {
+            runDialogueAction('case');
+            return;
+          }
+        }
+
+        if (key === 'e' || key === 'f') {
+          if (activeDialogue) closeDialogue();
+          else openTalkNearest();
+        } else if (key === 'c') {
+          toggleChronicle();
+        } else if (key === 'escape' && chronicleOpen) {
+          chronicleOpen = false;
+        } else if (key === 'b') {
+          closeDialogue();
           toggleBookWander();
         } else if (key === 'm') {
           switchStoryline(storyState);
@@ -357,6 +458,7 @@ export default defineRoom('eric-hopper-nighthawks', {
 
       // Update unified 3-PointLight zone-pooled rig, barber pole & rotating lighthouse Fresnel beam
       arch.updateLighting(sampledLight, focusPos, elapsed);
+      hkNeon.update(sampledLight.lampFactor);
       const eye = player?.camera.position ?? focusPos;
       if (eye) weather.update(eye, wetLights, sampledLight.lampFactor);
 
@@ -365,6 +467,9 @@ export default defineRoom('eric-hopper-nighthawks', {
 
       // Step Dwarf Fortress emergent chronicle simulation (Painterly Reverie artifact forging, factions, moods)
       stepStoryEngine(storyState, clampedDt);
+
+      // Update living 3D NPCs (10 talkable Dwarf Fortress residents + 24 ambient city walkers)
+      npcs.update(clampedDt, elapsed, storyState, focusPos, activeDialogue?.resident.id ?? null);
 
       if (!player) return;
 
@@ -380,9 +485,9 @@ export default defineRoom('eric-hopper-nighthawks', {
             lastPlayerPos.copy(player.position);
           } else if (player.inputEnabled) {
             idleSeconds += clampedDt;
-            // Don't start the idle tour while riding a train or streetcar (release would strand the rider).
+            // Don't start the idle tour while riding a train or talking to a resident.
             const riding = rideableFloorUnder(player.position.x, player.position.y, player.position.z);
-            if (idleSeconds >= IDLE_BOOK_WANDER_SECONDS && !riding) {
+            if (idleSeconds >= IDLE_BOOK_WANDER_SECONDS && !riding && !activeDialogue) {
               startBookWander();
             }
           }
@@ -437,6 +542,22 @@ export default defineRoom('eric-hopper-nighthawks', {
           };
         }
 
+        // Proximity check for nearby talkable Dwarf Fortress residents & auto-close dialogue if player walks away
+        const nearestNpc = npcs.findNearestTalkable(px, py, pz, 6.8);
+        let nearbyResident: { resident: (typeof storyState.residents)[number]; distanceM: number } | null = null;
+        if (nearestNpc) {
+          const r = storyState.residents.find((x) => x.id === nearestNpc.residentId);
+          if (r) nearbyResident = { resident: r, distanceM: nearestNpc.distance };
+        }
+        if (activeDialogue) {
+          const talkCheck = npcs.findNearestTalkable(px, py, pz, 11.0);
+          if (!talkCheck || talkCheck.residentId !== activeDialogue.resident.id) {
+            // Check exact distance to the currently-talking resident before closing
+            const stillNear = npcs.findNearestTalkable(px, py, pz, 10.5);
+            if (!stillNear) closeDialogue();
+          }
+        }
+
         hud?.update({
           district: getDistrictName(sampleX, sampleY, sampleZ) + transitHint(sampleX, sampleY, sampleZ),
           elevationM: sampleY,
@@ -448,6 +569,9 @@ export default defineRoom('eric-hopper-nighthawks', {
           bookWanderActive,
           activeBookPage,
           muted: audio?.isMuted() ?? false,
+          nearbyResident,
+          activeDialogue,
+          chronicleOpen,
         });
       }
     });
@@ -455,6 +579,7 @@ export default defineRoom('eric-hopper-nighthawks', {
     // 9. Complete Resource Disposal
     ctx.onDispose(() => {
       stopBookWander(0);
+      closeDialogue();
       hud?.dispose();
       hud = null;
       audio?.dispose();
@@ -462,6 +587,8 @@ export default defineRoom('eric-hopper-nighthawks', {
 
       gpuTrafficAndMotes.geometry.dispose();
       (gpuTrafficAndMotes.material as THREE.Material).dispose();
+      hkNeon.dispose();
+      npcs.dispose();
       transit.bag.dispose();
       arch.bag.dispose();
       kit?.dispose();

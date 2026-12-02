@@ -968,6 +968,39 @@ export function buildHopperArchitecture(
       treads.computeBoundingSphere();
       addMesh(treads);
     }
+    // Sloped side stringers anchoring every linear stair visually from bottom landing to top landing (1 InstancedMesh).
+    const stringerGeo = bag.trackGeo(new THREE.BoxGeometry(1, 0.28, 0.12));
+    const stringers = new THREE.InstancedMesh(stringerGeo, matDarkIron, LINEAR_STAIRS.length * 2);
+    stringers.name = 'hopper-linear-stair-stringers';
+    let stIdx = 0;
+    for (const s of LINEAR_STAIRS) {
+      const dx = s.axis === 'x' ? s.endCoord - s.startCoord : 0;
+      const dz = s.axis === 'z' ? s.endCoord - s.startCoord : 0;
+      const dy = s.endY - s.startY;
+      const horiz = Math.hypot(dx, dz);
+      const len = Math.hypot(horiz, dy) + 0.18;
+      const midX = (s.minX + s.maxX) * 0.5;
+      const midZ = (s.minZ + s.maxZ) * 0.5;
+      const midY = (s.startY + s.endY) * 0.5 - 0.16;
+      const pitch = Math.atan2(dy, s.axis === 'x' ? dx : dz);
+      const sides = s.axis === 'x' ? [s.minZ + 0.08, s.maxZ - 0.08] : [s.minX + 0.08, s.maxX - 0.08];
+      for (const sideCoord of sides) {
+        dummy.position.set(s.axis === 'x' ? midX : sideCoord, midY, s.axis === 'z' ? midZ : sideCoord);
+        if (s.axis === 'x') {
+          dummy.rotation.set(0, 0, Math.atan2(dy, dx));
+        } else {
+          // Rotate local +X along +Z (ry = -PI/2), then tilt along slope
+          dummy.rotation.set(0, -Math.PI / 2, 0);
+          dummy.rotateZ(pitch);
+        }
+        dummy.scale.set(len, 1, 1);
+        dummy.updateMatrix();
+        stringers.setMatrixAt(stIdx++, dummy.matrix);
+      }
+    }
+    stringers.instanceMatrix.needsUpdate = true;
+    stringers.computeBoundingSphere();
+    addMesh(stringers);
   }
 
   // 6. 3 MONUMENTAL WALKABLE SPIRAL STAIRCASES (GPU-Instanced treads & outer brass/iron balusters!)
@@ -977,6 +1010,15 @@ export function buildHopperArchitecture(
     totalSpiralTreads += steps;
     return steps;
   });
+
+  // Helper: check if a spiral point at height `y` sits inside a landing doorway opening (so balusters & rail open onto decks!)
+  const isNearSpiralStop = (sp: (typeof SPIRAL_STAIRS)[number], y: number): boolean => {
+    const stops = [sp.startY, ...sp.intermediateStops, sp.endY];
+    for (const sy of stops) {
+      if (Math.abs(y - sy) < 0.62) return true;
+    }
+    return false;
+  };
 
   const spiralTreadGeo = bag.trackGeo(new RoundedBoxGeometry(1, 0.2, 1, 2, 0.05));
   const spiralTreadsMesh = new THREE.InstancedMesh(spiralTreadGeo, matArtDeco, totalSpiralTreads);
@@ -990,6 +1032,7 @@ export function buildHopperArchitecture(
   const colorCedar = new THREE.Color('#c9b396');
 
   let spIdx = 0;
+  let balIdx = 0;
   SPIRAL_STAIRS.forEach((sp, si) => {
     const steps = spiralCounts[si];
     const spanY = sp.endY - sp.startY;
@@ -1028,43 +1071,56 @@ export function buildHopperArchitecture(
       dummy.updateMatrix();
       spiralTreadsMesh.setMatrixAt(spIdx, dummy.matrix);
       spiralTreadsMesh.setColorAt(spIdx, treadColor);
-
-      // Outer handrail baluster post
-      dummy.position.set(
-        sp.cx + Math.cos(ang) * (sp.outerR - 0.08),
-        y + 0.55,
-        sp.cz + Math.sin(ang) * (sp.outerR - 0.08),
-      );
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      spiralBalustersMesh.setMatrixAt(spIdx, dummy.matrix);
       spIdx++;
+
+      // Outer handrail baluster post (open at landing stops so players step seamlessly onto decks!)
+      if (!isNearSpiralStop(sp, y)) {
+        dummy.position.set(
+          sp.cx + Math.cos(ang) * (sp.outerR - 0.08),
+          y + 0.55,
+          sp.cz + Math.sin(ang) * (sp.outerR - 0.08),
+        );
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        spiralBalustersMesh.setMatrixAt(balIdx++, dummy.matrix);
+      }
     }
   });
+  spiralBalustersMesh.count = balIdx;
   spiralTreadsMesh.instanceMatrix.needsUpdate = true;
   if (spiralTreadsMesh.instanceColor) spiralTreadsMesh.instanceColor.needsUpdate = true;
   spiralBalustersMesh.instanceMatrix.needsUpdate = true;
   addMesh(spiralTreadsMesh);
   addMesh(spiralBalustersMesh);
 
-  // Continuous brass helical handrail riding on top of each spiral's outer balusters.
+  // Brass helical handrail segments between landing doorways (open at every landing stop!).
   for (const sp of SPIRAL_STAIRS) {
     const totalAngle = sp.turns * Math.PI * 2;
-    const pts: THREE.Vector3[] = [];
-    const n = Math.max(48, Math.round(Math.abs(sp.turns) * 40));
-    for (let k = 0; k <= n; k++) {
-      const f = k / n;
-      const ang = sp.startAngle + totalAngle * f;
-      const r = sp.outerR - 0.08;
-      pts.push(new THREE.Vector3(sp.cx + Math.cos(ang) * r, sp.startY + (sp.endY - sp.startY) * f + 1.12, sp.cz + Math.sin(ang) * r));
+    const spanY = sp.endY - sp.startY;
+    const r = sp.outerR - 0.08;
+    const stops = [sp.startY, ...sp.intermediateStops, sp.endY].slice().sort((a, b) => a - b);
+    for (let sIdx = 0; sIdx < stops.length - 1; sIdx++) {
+      const yA = stops[sIdx] + 0.58;
+      const yB = stops[sIdx + 1] - 0.58;
+      if (yB - yA < 0.8) continue;
+      const fA = (yA - sp.startY) / spanY;
+      const fB = (yB - sp.startY) / spanY;
+      const segTurns = Math.abs(sp.turns * (fB - fA));
+      const n = Math.max(18, Math.round(segTurns * 36));
+      const pts: THREE.Vector3[] = [];
+      for (let k = 0; k <= n; k++) {
+        const f = fA + ((fB - fA) * k) / n;
+        const ang = sp.startAngle + totalAngle * f;
+        pts.push(new THREE.Vector3(sp.cx + Math.cos(ang) * r, sp.startY + spanY * f + 1.12, sp.cz + Math.sin(ang) * r));
+      }
+      const rail = new THREE.Mesh(
+        bag.trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n * 2, 0.055, 6, false)),
+        matBrass,
+      );
+      rail.name = 'hopper-spiral-handrail';
+      addMesh(rail);
     }
-    const rail = new THREE.Mesh(
-      bag.trackGeo(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n * 3, 0.055, 6, false)),
-      matBrass,
-    );
-    rail.name = 'hopper-spiral-handrail';
-    addMesh(rail);
   }
 
   // 7. THE OUTER CITY: district.ts lays Blender kit pieces along every block frontage out to ±348 m (each one
@@ -1205,19 +1261,19 @@ export function buildHopperArchitecture(
   }
 
   // 10. UNIFIED ZONE-POOLED LIGHTING RIG (Strictly <= 3 PointLights total!)
-  const hemiLight = new THREE.HemisphereLight('#2a455a', '#241812', 0.8);
+  const hemiLight = new THREE.HemisphereLight('#6896be', '#5c3632', 1.42);
   root.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight('#ffbe70', 1.4);
+  const dirLight = new THREE.DirectionalLight('#ffca7e', 1.6);
   dirLight.position.set(48, 42, 26);
   root.add(dirLight);
 
-  const heroLightA = new THREE.PointLight('#ffd27d', 28, 38, 1.4);
-  heroLightA.position.set(-9.5, 3.2, -9.8);
-  const heroLightB = new THREE.PointLight('#ff8f5c', 20, 34, 1.5);
-  heroLightB.position.set(-8.5, 3.8, 13.8);
-  const playerAccentLight = new THREE.PointLight('#ffe0a6', 10, 22, 1.6);
-  playerAccentLight.position.set(0, 2.8, 12);
+  const heroLightA = new THREE.PointLight('#ff9876', 44, 58, 1.22);
+  heroLightA.position.set(0, 5.2, 26);
+  const heroLightB = new THREE.PointLight('#7cf2cc', 38, 54, 1.25);
+  heroLightB.position.set(-7.5, 4.4, 14.5);
+  const playerAccentLight = new THREE.PointLight('#ffe8be', 22, 34, 1.3);
+  playerAccentLight.position.set(0, 3.0, 28);
   root.add(heroLightA, heroLightB, playerAccentLight);
 
   const pointLights: readonly [THREE.PointLight, THREE.PointLight, THREE.PointLight] = [
@@ -1245,13 +1301,13 @@ export function buildHopperArchitecture(
     dirLight.intensity = sampled.sunIntensity;
     dirLight.position.copy(sampled.sunDir).multiplyScalar(95);
 
-    // Subtle lamp glow modulation across Midnight vs Golden Hour
-    const lampBoost = 0.55 + sampled.lampFactor * 0.95;
+    // Vivid 1980s neon & lamp glow modulation across Neon Midnight vs Golden Hour
+    const lampBoost = 0.95 + sampled.lampFactor * 1.15;
     for (const m of emissiveLampMaterials) {
       m.emissiveIntensity = lampBoost;
     }
     if (kit) {
-      const kitBoost = 0.35 + sampled.lampFactor * 0.75;
+      const kitBoost = 0.78 + sampled.lampFactor * 1.12;
       for (const g of kit.glowMaterials) g.material.emissiveIntensity = g.base * kitBoost;
     }
 
@@ -1304,29 +1360,37 @@ export function buildHopperArchitecture(
       targetPosB.set(-10.2, FLOOR_2_Y + 3.0, 14.0);
       targetColorB.set('#ff6b52');
     } else {
-      // Street Level: Nighthawks Diner emerald-amber + New York Movie / Mobilgas accent
-      targetPosA.set(-8.6, 3.2, -9.2);
-      targetColorA.set('#b8f5d6');
-      if (px > 2 && pz < 0) {
-        targetPosB.set(10.2, 3.4, -14.0);
-        targetColorB.set('#ff7048');
+      // Street Level: 1980s Hong Kong neon promenade + Nighthawks emerald-amber + Golden Phoenix magenta-gold!
+      if (pz > 16) {
+        // Right near spawn (Z = +36.25 -> +16): warm coral-magenta & emerald-gold 80s HK neon canyon glow
+        targetPosA.set(0.0, 5.4, 26.5);
+        targetColorA.set('#ff9b7d');
+        targetPosB.set(-6.5, 4.4, 15.0);
+        targetColorB.set('#7ef5d0');
+      } else if (px > 2 && pz < 0) {
+        targetPosA.set(-8.6, 3.6, -9.2);
+        targetColorA.set('#8ff7d6');
+        targetPosB.set(10.2, 4.0, -14.0);
+        targetColorB.set('#ff825c');
       } else {
-        targetPosB.set(-8.6, 3.6, 13.8);
-        targetColorB.set('#ffbb55');
+        targetPosA.set(-8.6, 3.6, -9.2);
+        targetColorA.set('#8ff7d6');
+        targetPosB.set(-6.8, 4.2, 13.8);
+        targetColorB.set('#ff93b4');
       }
     }
 
     heroLightA.position.lerp(targetPosA, 0.08);
     heroLightA.color.lerp(targetColorA, 0.08);
-    heroLightA.intensity = 22 + sampled.lampFactor * 14;
+    heroLightA.intensity = 34 + sampled.lampFactor * 22;
 
     heroLightB.position.lerp(targetPosB, 0.08);
     heroLightB.color.lerp(targetColorB, 0.08);
-    heroLightB.intensity = 16 + sampled.lampFactor * 10;
+    heroLightB.intensity = 28 + sampled.lampFactor * 18;
 
-    // Gentle player-following brass lantern aura
-    playerAccentLight.position.set(px, py + 2.6, pz);
-    playerAccentLight.intensity = 6 + sampled.lampFactor * 6;
+    // Bright warm-ivory player lantern aura so nearby NPCs, faces & street signage pop cleanly
+    playerAccentLight.position.set(px, py + 2.9, pz);
+    playerAccentLight.intensity = 14 + sampled.lampFactor * 10;
 
     // Spin Early Sunday Morning barber pole & rotate Cape Cod Lighthouse Fresnel beacon!
     barberPoleCylinder.rotation.y = elapsed * 1.15;

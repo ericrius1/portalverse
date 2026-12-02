@@ -50,9 +50,13 @@ import {
   createHopperStoryEngine,
   getActiveStoryStep,
   getActiveStoryline,
+  getResidentGreeting,
+  interactWithResident,
   stepStoryEngine,
   switchStoryline,
 } from './storyEngine';
+import { buildHkNeonStreetscape } from './hkNeon';
+import { buildHopperNpcs } from './npcs';
 
 describe('Edward Hopper Nighthawks portal alignment & walkability contract', () => {
   it('keeps entrance (Z = +36.25) and exit (Z = -36.25) portals flat at Y = 0 with unobstructed Greenwich Avenue', () => {
@@ -275,6 +279,63 @@ describe('Dwarf Fortress emergent chronicle & 3 branching noir storylines', () =
     expect(checkSecretDiscovery(state, s0.x, s0.y, s0.z)).toBeNull();
     expect(state.foundSecretIds).toEqual([s0.id]);
   });
+
+  it('supports interactive Dwarf Fortress NPC conversations, immediate Fey Mood artifact forging & grudge mediation', () => {
+    const state = createHopperStoryEngine(1942);
+    expect(state.residents.length).toBeGreaterThanOrEqual(10);
+
+    // Greeting reflects resident state
+    const greeting = getResidentGreeting(state, 'nora');
+    expect(greeting.length).toBeGreaterThan(20);
+
+    // Nora starts near Fey Mood (88%): inspiring her immediately triggers Painterly Reverie + forges a masterwork!
+    const inspire = interactWithResident(state, 'nora', 'inspire');
+    expect(inspire).not.toBeNull();
+    expect(inspire!.triggeredReverie).toBe(true);
+    expect(inspire!.forgedArtifact).not.toBeNull();
+    expect(state.artifacts.length).toBe(1);
+
+    // Det. Hal Corrigan starts with a grudge against Artie Finch: mediating resolves it cleanly!
+    const corrigan = state.residents.find((r) => r.id === 'corrigan')!;
+    expect(corrigan.grudgeAgainst).toBeTruthy();
+    const mediate = interactWithResident(state, 'corrigan', 'mediate');
+    expect(mediate).not.toBeNull();
+    expect(corrigan.grudgeAgainst).toBeNull();
+    expect(corrigan.mood).toBe('inspired');
+
+    // Gossip & case advice return live narrative lines
+    expect(interactWithResident(state, 'mabel', 'gossip')!.reply.length).toBeGreaterThan(20);
+    expect(interactWithResident(state, 'clara', 'case')!.reply.length).toBeGreaterThan(20);
+  });
+
+  it('places talkable Dwarf Fortress NPCs right near the entrance portal and builds 1980s HK neon streetscape cleanly', () => {
+    const uniforms = createHopperShaderUniforms();
+    const hkNeon = buildHkNeonStreetscape(uniforms);
+    const npcs = buildHopperNpcs();
+    const state = createHopperStoryEngine(1942);
+
+    // Neon streetscape emits colored wet-street reflections and adds zero PointLights
+    expect(hkNeon.wetLights.length).toBeGreaterThanOrEqual(30);
+    let extraPointLights = 0;
+    hkNeon.root.traverse((o) => {
+      if (o instanceof THREE.PointLight) extraPointLights++;
+    });
+    npcs.root.traverse((o) => {
+      if (o instanceof THREE.PointLight) extraPointLights++;
+    });
+    expect(extraPointLights).toBe(0);
+
+    // Bustling crowd + talkable NPC immediately within walking steps of spawn (0, 0, ENTRANCE_Z = 36.25)
+    expect(npcs.namedCount).toBe(10);
+    expect(npcs.totalCount).toBeGreaterThanOrEqual(30);
+    npcs.update(0.016, 1.0, state, new THREE.Vector3(0, 0, ENTRANCE_Z), null);
+    const nearSpawn = npcs.findNearestTalkable(0, 0, ENTRANCE_Z, 12.0);
+    expect(nearSpawn).not.toBeNull();
+
+    hkNeon.update(1.0);
+    hkNeon.dispose();
+    npcs.dispose();
+  });
 });
 
 describe('Hopper painterly light cycle, WebGPU/TSL architecture & performance budget', () => {
@@ -324,7 +385,20 @@ describe('Hopper painterly light cycle, WebGPU/TSL architecture & performance bu
   });
 
   it('strictly obeys Three.js WebGPU + TSL r181+ import rules across all room files', () => {
-    const files = ['index.ts', 'terrain.ts', 'shaders.ts', 'architecture.ts', 'transit.ts', 'storyEngine.ts', 'audioHud.ts', 'models.ts', 'district.ts', 'citizenDays.ts'];
+    const files = [
+      'index.ts',
+      'terrain.ts',
+      'shaders.ts',
+      'architecture.ts',
+      'transit.ts',
+      'storyEngine.ts',
+      'audioHud.ts',
+      'models.ts',
+      'district.ts',
+      'citizenDays.ts',
+      'hkNeon.ts',
+      'npcs.ts',
+    ];
     for (const file of files) {
       const src = readFileSync(resolve(__dirname, file), 'utf8');
       expect(src).not.toMatch(/from\s+['"]three['"]/);

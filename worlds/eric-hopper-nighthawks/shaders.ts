@@ -56,79 +56,79 @@ export interface HopperLightPhaseSpec {
 export const HOPPER_LIGHT_PHASES: ReadonlyArray<HopperLightPhaseSpec> = [
   {
     id: 'nighthawks-midnight',
-    label: 'Nighthawks Midnight',
-    subtitle: 'Emerald Diner Glass & Sodium Rain',
-    skyZenith: '#050b14',
-    skyHorizon: '#10212b',
-    skyEastGlow: '#19353c',
-    fogColor: '#09151d',
-    fogDensity: 0.0042,
-    sunDir: [0.42, 0.45, -0.78],
-    sunColor: '#6ca0be',
-    sunIntensity: 0.65,
-    hemiSky: '#1b384a',
-    hemiGround: '#1a1510',
-    hemiIntensity: 0.62,
-    starFactor: 1.0,
+    label: '1980s Neon Midnight · Kowloon & Village',
+    subtitle: 'Emerald Diner Glass, Magenta Neon & Warm Rain',
+    skyZenith: '#142544',
+    skyHorizon: '#344c6e',
+    skyEastGlow: '#ff8a7a',
+    fogColor: '#1d2d44',
+    fogDensity: 0.0023,
+    sunDir: [0.42, 0.48, -0.76],
+    sunColor: '#a6d6f5',
+    sunIntensity: 1.28,
+    hemiSky: '#6896be',
+    hemiGround: '#5c3632',
+    hemiIntensity: 1.42,
+    starFactor: 0.85,
     lampFactor: 1.0,
-    shaftFactor: 0.35,
+    shaftFactor: 0.65,
   },
   {
     id: 'early-sunday-golden',
     label: 'Early Sunday Golden Hour',
-    subtitle: 'Sun-Baked Terracotta & Quiet Sidewalks',
-    skyZenith: '#3e6d8e',
-    skyHorizon: '#e5a468',
-    skyEastGlow: '#ffd089',
-    fogColor: '#8d6d56',
-    fogDensity: 0.0026,
-    sunDir: [0.88, 0.24, 0.41],
-    sunColor: '#ffbe70',
-    sunIntensity: 2.35,
-    hemiSky: '#c7c2ad',
-    hemiGround: '#4a2b1d',
-    hemiIntensity: 1.05,
+    subtitle: 'Sun-Baked Terracotta & Glowing Neon Signage',
+    skyZenith: '#467ba0',
+    skyHorizon: '#f0b274',
+    skyEastGlow: '#ffda98',
+    fogColor: '#9c7b62',
+    fogDensity: 0.002,
+    sunDir: [0.88, 0.26, 0.41],
+    sunColor: '#ffca7e',
+    sunIntensity: 2.75,
+    hemiSky: '#dcd6c2',
+    hemiGround: '#633c2a',
+    hemiIntensity: 1.48,
     starFactor: 0.05,
-    lampFactor: 0.28,
+    lampFactor: 0.55,
     shaftFactor: 1.0,
   },
   {
     id: 'late-afternoon-shadow',
-    label: 'Late Afternoon Shadow',
+    label: 'Late Afternoon Cinema Light',
     subtitle: 'Cadmium Raking Light & Crisp Chiaroscuro',
-    skyZenith: '#2b5f85',
-    skyHorizon: '#d99a62',
-    skyEastGlow: '#f6c98e',
-    fogColor: '#6b655d',
-    fogDensity: 0.0024,
-    sunDir: [-0.82, 0.34, 0.46],
-    sunColor: '#ffd18c',
-    sunIntensity: 2.15,
-    hemiSky: '#98b4c9',
-    hemiGround: '#3d2c21',
-    hemiIntensity: 0.96,
+    skyZenith: '#356d96',
+    skyHorizon: '#e6a870',
+    skyEastGlow: '#ffd49c',
+    fogColor: '#7c756c',
+    fogDensity: 0.0019,
+    sunDir: [-0.82, 0.36, 0.46],
+    sunColor: '#ffd998',
+    sunIntensity: 2.55,
+    hemiSky: '#b2cde0',
+    hemiGround: '#563e30',
+    hemiIntensity: 1.38,
     starFactor: 0.0,
-    lampFactor: 0.38,
-    shaftFactor: 0.92,
+    lampFactor: 0.62,
+    shaftFactor: 0.95,
   },
   {
     id: 'blue-hour-dusk',
-    label: 'Blue Hour Dusk',
-    subtitle: 'Cobalt Twilight & Gold Theatre Marquees',
-    skyZenith: '#0c1c36',
-    skyHorizon: '#424966',
-    skyEastGlow: '#c9714d',
-    fogColor: '#192235',
-    fogDensity: 0.0036,
-    sunDir: [-0.65, 0.16, -0.74],
-    sunColor: '#e88b5a',
-    sunIntensity: 1.05,
-    hemiSky: '#3b4e73',
-    hemiGround: '#241b17',
-    hemiIntensity: 0.76,
-    starFactor: 0.55,
-    lampFactor: 0.88,
-    shaftFactor: 0.55,
+    label: 'Wan Chai Blue Hour Dusk',
+    subtitle: 'Violet-Cobalt Twilight & Glowing Hong Kong Marquees',
+    skyZenith: '#1e3460',
+    skyHorizon: '#6e5c7d',
+    skyEastGlow: '#ff9068',
+    fogColor: '#2c3552',
+    fogDensity: 0.0024,
+    sunDir: [-0.65, 0.2, -0.74],
+    sunColor: '#ffa26e',
+    sunIntensity: 1.65,
+    hemiSky: '#6a82b0',
+    hemiGround: '#4a302d',
+    hemiIntensity: 1.32,
+    starFactor: 0.45,
+    lampFactor: 0.95,
+    shaftFactor: 0.72,
   },
 ];
 
@@ -372,21 +372,27 @@ export function createWetAsphaltMaterial(u: HopperShaderUniforms): THREE.MeshSta
     const g1 = sin(wp.x.mul(1.8)).mul(cos(wp.z.mul(1.8)));
     const g2 = sin(wp.x.mul(5.3).add(wp.z.mul(3.7)));
     const grain = g1.mul(0.025).add(g2.mul(0.014));
-    const baseSlate = vec3(0.075, 0.085, 0.10).add(vec3(grain));
+    const baseSlate = vec3(0.115, 0.128, 0.155).add(vec3(grain));
 
     // Emerald-teal & cadmium-amber wet reflection pool spilling from Phillies Nighthawks Diner (-10.4, -10.8)
     const dxDiner = wp.x.add(8.2);
     const dzDiner = wp.z.add(8.8);
     const dinerDist = dxDiner.mul(dxDiner).add(dzDiner.mul(dzDiner)).sqrt();
-    const dinerPool = smoothstep(14.0, 1.5, dinerDist).mul(u.uLampFactor);
-    const dinerTint = mix(vec3(0.08, 0.42, 0.36), vec3(0.85, 0.62, 0.26), smoothstep(10.0, 3.0, dinerDist));
+    const dinerPool = smoothstep(16.0, 1.5, dinerDist).mul(u.uLampFactor);
+    const dinerTint = mix(vec3(0.1, 0.58, 0.46), vec3(0.95, 0.72, 0.32), smoothstep(11.0, 3.0, dinerDist));
 
-    // Warm crimson-gold reflection pool near New York Movie Theatre (-10, +14)
-    const dxMovie = wp.x.add(8.0);
-    const dzMovie = wp.z.sub(14.0);
+    // Warm crimson-magenta-gold reflection pool near Golden Phoenix / New York Movie Theatre (-10, +14)
+    const dxMovie = wp.x.add(7.0);
+    const dzMovie = wp.z.sub(14.5);
     const movieDist = dxMovie.mul(dxMovie).add(dzMovie.mul(dzMovie)).sqrt();
-    const moviePool = smoothstep(11.0, 2.0, movieDist).mul(u.uLampFactor);
-    const movieTint = vec3(0.68, 0.24, 0.16);
+    const moviePool = smoothstep(14.0, 2.0, movieDist).mul(u.uLampFactor);
+    const movieTint = vec3(0.92, 0.28, 0.46);
+
+    // 1980s Hong Kong overhanging neon canyon wash along Greenwich Ave promenade (jade + coral-magenta + amber!)
+    const aveMask = smoothstep(11.0, 1.5, wp.x.abs()).mul(smoothstep(42.0, 24.0, wp.z.abs()));
+    const hkBand = sin(wp.z.mul(0.24)).mul(0.5).add(0.5);
+    const hkTint = mix(vec3(0.14, 0.72, 0.62), vec3(0.96, 0.34, 0.48), hkBand);
+    const hkWash = aveMask.mul(u.uLampFactor).mul(0.26);
 
     // Painted subtle avenue centerline dashes along Greenwich Ave (X = 0) & 14th St (Z = 0)
     const centerLineNS = smoothstep(0.14, 0.05, wp.x.abs())
@@ -398,13 +404,14 @@ export function createWetAsphaltMaterial(u: HopperShaderUniforms): THREE.MeshSta
     const paint = clamp(centerLineNS.add(centerLineEW), 0.0, 1.0);
 
     const viewDir = normalize(cameraPosition.sub(wp));
-    const fresnel = pow(float(1.0).sub(saturate(dot(normalWorld, viewDir))), 3.5);
+    const fresnel = pow(float(1.0).sub(saturate(dot(normalWorld, viewDir))), 3.2);
 
     const col = baseSlate
-      .add(dinerTint.mul(dinerPool.mul(0.22)))
-      .add(movieTint.mul(moviePool.mul(0.14)))
-      .add(u.uSkyHorizon.mul(fresnel.mul(0.18)))
-      .add(vec3(0.55, 0.46, 0.24).mul(paint.mul(0.32)));
+      .add(dinerTint.mul(dinerPool.mul(0.3)))
+      .add(movieTint.mul(moviePool.mul(0.22)))
+      .add(hkTint.mul(hkWash))
+      .add(u.uSkyHorizon.mul(fresnel.mul(0.28)))
+      .add(vec3(0.72, 0.58, 0.30).mul(paint.mul(0.4)));
 
     return vec4(col, 1.0);
   })();

@@ -11,6 +11,7 @@ import {
   WALKABLE_DECKS,
   bodyHitsSolid,
   createHopperCollider,
+  deckRoundRings,
   getDistrictName,
   groundHeight,
   insideDeck,
@@ -161,6 +162,62 @@ describe('Greater Nighthawks city layout', () => {
         y = stationHeight(x, z, y);
         expect(Math.abs(y - (s.startY + (s.endY - s.startY) * t))).toBeLessThan(0.2);
         expect(bodyHitsSolid(x, y, z, 0.3, 1.7), `${s.id} blocked at t=${t}`).toBe(false);
+      }
+    }
+  });
+
+  it('connects every linear and spiral staircase flush to walkable landings with valid round stairwell rings', () => {
+    const surfaceAt = (x: number, y: number, z: number): number => {
+      let best = -Infinity;
+      const g = groundHeight(x, z);
+      if (g !== NO_GROUND && !isInsideUndergroundOpening(x, z) && Math.abs(g - y) < 1.0) best = Math.max(best, g);
+      for (const d of WALKABLE_DECKS) {
+        if (Math.abs(d.topY - y) < 1.0 && insideDeck(d, x, z)) best = Math.max(best, d.topY);
+      }
+      return best;
+    };
+
+    for (const s of LINEAR_STAIRS) {
+      const dir = Math.sign(s.endCoord - s.startCoord);
+      const cx = (s.minX + s.maxX) / 2;
+      const cz = (s.minZ + s.maxZ) / 2;
+      for (const [which, coord, y, outDir] of [
+        ['start', s.startCoord, s.startY, -dir],
+        ['end', s.endCoord, s.endY, dir],
+      ] as const) {
+        for (const dist of [0.1, 0.5, 1.0]) {
+          const c = coord + outDir * dist;
+          const x = s.axis === 'x' ? c : cx;
+          const z = s.axis === 'z' ? c : cz;
+          const surf = surfaceAt(x, y, z);
+          expect(Math.abs(surf - y), `${s.id} ${which} disconnected at dist=${dist}`).toBeLessThan(0.25);
+          expect(bodyHitsSolid(x, y, z, 0.3, 1.7), `${s.id} ${which} blocked at dist=${dist}`).toBe(false);
+        }
+      }
+    }
+
+    for (const sp of SPIRAL_STAIRS) {
+      const stops = [sp.startY, ...sp.intermediateStops, sp.endY];
+      const spanY = sp.endY - sp.startY;
+      const totalAng = sp.turns * Math.PI * 2;
+      for (const y of stops) {
+        const f = (y - sp.startY) / spanY;
+        const ang = sp.startAngle + totalAng * f;
+        for (const dr of [0.2, 0.6, 1.2]) {
+          const r = sp.outerR + dr;
+          const x = sp.cx + Math.cos(ang) * r;
+          const z = sp.cz + Math.sin(ang) * r;
+          const surf = surfaceAt(x, y, z);
+          expect(Math.abs(surf - y), `${sp.id} stop y=${y} disconnected at dr=${dr}`).toBeLessThan(0.25);
+          expect(bodyHitsSolid(x, y, z, 0.3, 1.7), `${sp.id} stop y=${y} blocked at dr=${dr}`).toBe(false);
+        }
+      }
+    }
+
+    // Every round stairwell cutout must have its circular hole strictly inside its bounding square (r < half)
+    for (const d of WALKABLE_DECKS) {
+      for (const ring of deckRoundRings(d)) {
+        expect(ring.r, `deck ${d.id} self-intersecting round stairwell ring`).toBeLessThan(ring.half - 0.05);
       }
     }
   });

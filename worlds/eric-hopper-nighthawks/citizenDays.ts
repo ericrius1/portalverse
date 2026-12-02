@@ -176,15 +176,16 @@ function addHandNetwork(g: Builder): void {
   link(csCorner, csTable);
   const skyE = add(13.5, 4.4, -12.6, 'bridge', 'the little skybridge over Greenwich Avenue', { look: [0, 2, 30] });
   link(csTable, skyE);
-  // Early Sunday Morning roof
+  // Early Sunday Morning roof (2F stair 8.8..17.2 -> 2F landing 17.2..18.6 -> 3F stair 18.6..25.8)
   const esBottom = add(16.9, 0.14, 8.0, 'street', 'the Early Sunday stair', { attach: { axis: 'z', dir: -1 } });
-  const esTop = add(16.9, 8.6, 24.8, 'stair', 'Early Sunday stairs');
+  const esTop = add(16.9, 8.6, 26.6, 'stair', 'Early Sunday stairs');
   link(esBottom, esTop, [
     [16.9, 0.14, 8.8],
     [16.9, 4.4, 17.2],
-    [16.9, 8.6, 24.4],
+    [16.9, 4.4, 18.6],
+    [16.9, 8.6, 25.8],
   ]);
-  const esTurn = add(14.5, 8.6, 24.7, 'roof', 'the Early Sunday atelier roof');
+  const esTurn = add(14.5, 8.6, 26.6, 'roof', 'the Early Sunday atelier roof');
   const esRoof = add(11.5, 8.6, 16, 'roof', 'the Early Sunday atelier roof', { look: [-10.4, 2.5, -10.8] });
   link(esTop, esTurn);
   link(esTurn, esRoof);

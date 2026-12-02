@@ -2,6 +2,26 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Nighthawks Quarter: 1980s Hong Kong neon brightness, talkable Dwarf Fortress NPCs & flush staircase landings (`eric-hopper-nighthawks`) (2026-12-02)
+
+### Added
+- **1980s Hong Kong overhanging neon streetscape (`hkNeon.ts`)**: Single procedural `1024×1024` bilingual neon signboard atlas (zero external image files) driving ~40 cantilevered double-sided neon signs (*夜鷹茶餐廳 / Nighthawks Cafe*, *旺角大押 / Mong Kok Pawn*, *翡翠大酒樓 / Jade Palace*, *金鳳大戲院 / Golden Phoenix Cinema*, *九龍冰室 / Kowloon Tea*, vertical neon blades, iron truss brackets, glowing red/gold overhead lantern garlands, and shopfront neon trim tubes) right from the entrance promenade (`Z = +32`) down Greenwich Avenue, 14th Street, and across the new **2F Lantern Footbridge**. Every sign feeds colored streaks into `rain.ts`'s wet-street reflections (upgraded to `WET_LIGHTS = 24`) with zero extra `PointLight`s.
+- **Immediate living NPC crowd & talkable Dwarf Fortress residents (`npcs.ts`, `storyEngine.ts`, `audioHud.ts`)**: 10 named Dwarf Fortress residents placed right around the entrance promenade (`Nora Gallagher`, `Det. Hal Corrigan`, `Sidney Bell`, `Mabel Cho`, `Clara Vance`, `Capt. Owen Salter`, `Mei-Ling Wong`, `Arthur "Artie" Finch`, `Ezra Kline`, `Inspector Raymond Lau`) plus 24 animated ambient pedestrians walking sidewalks, the 2F Lantern Footbridge, 14th St, IND Subway concourse, and El platform — GPU-instanced from the Blender figure kit in ~3–4 draw calls.
+- **Interactive Dwarf Fortress dialogue & live Chronicle (`[E]` / `[F]` to talk, `[1–4]` choices, `[C]` Chronicle drawer)**: Overhead 3D mood & speech badges and pulsing ground aura rings show live Fey Moods, grudges, and street chatter. Talking to any resident inspects their Dwarf Fortress mind (faction standing, Fey Mood/Reverie % bar, traits, likes/dislikes, active grudge & ally, timestamped memories, forged masterworks) and lets you directly affect the simulation: `[1]` Quarter News, `[2]` Spark Inspiration (pushes Nora Gallagher from 88% straight into an immediate live **Fey Mood / Painterly Reverie** forging a masterwork artifact with a golden 3D aura!), `[3]` Mediate Grudge / Share Street Rumor, `[4]` Ask About Active Case.
+
+### Changed / Fixed
+- **Brighter cinematic lighting (`shaders.ts`, `architecture.ts`, `rain.ts`, `district.ts`)**: Lifted all 4 light phases (especially the initial midnight phase into luminous 1980s Kowloon/Village neon twilight with lighter fog `0.0023` vs `0.0042` and >2× brighter hemisphere/directional fill), anchored the unified 3-PointLight rig to bathe the entrance promenade in coral-amber and jade-gold light on arrival, eased rain surface darkening (`0.66` vs `0.48`), and raised lit building window density from 50% to 78% with warm/jade/coral 80s tints.
+- **Fixed every disconnected staircase & broken stairwell ring (`terrain.ts`, `architecture.ts`, `citizenDays.ts`, `district.test.ts`)**:
+  - Fixed `computeDeckCutouts` / `deckRoundRings` where circular stairwell holes (`outerR + 0.1`) exceeded their bounding squares (`outerR`), breaking `ExtrudeGeometry` triangulation around all 7 spiral-to-deck junctions.
+  - Closed the `0.2 m` sidewalk cracks at the tops of `sw-ind-descent` and `ne-ind-descent`, and the `0.2 m` Sub-1 cracks around `boiler-vault-stair`.
+  - Matched `subway-well-spiral` (`outerR: 4.30`) flush to its street/Sub-1 shaft and connected its 2F top exit directly into `2f-ny-movie-balcony` and the new `2f-lantern-footbridge` across Greenwich Avenue (previously stepped off into empty air).
+  - Added a `1.4 m` 2F landing between `early-sunday-2f-stair` and `early-sunday-3f-stair` and extended `3f-early-sunday-roof` to `maxZ = 28.0` so stepping off the top no longer drops off the roof edge.
+  - Connected `mid-viaduct-catwalk` (`48 m`) directly to `art-deco-helix` with `mid-viaduct-helix-landing`.
+  - Added sloped iron side stringers to all linear stairs (1 `InstancedMesh`) and opened doorway gaps in spiral handrails/balusters at every landing stop. Added an automated regression test in `district.test.ts` validating flush landing connectivity for all 91 linear stairs, all 5 spirals, and every round stairwell ring.
+
+### Design & engineering decisions
+- **Making the Dwarf Fortress simulation immediately playable instead of buried in text**: Putting Nora Gallagher (at 88% Reverie) and Det. Hal Corrigan (brooding over a grudge) 6–8 m ahead of spawn with overhead diegetic mood/speech badges means players experience 1980s HK street energy, living NPCs, and live Fey Mood forging / grudge mediation within 5 seconds of entering the room — while staying within the `<= 3` PointLight budget and ~8 extra GPU draw calls total.
+
 ## Nighthawks Quarter: 5× city, enterable buildings, rideable trains, rain & wet streets, citizen-day tours (`eric-hopper-nighthawks`) (2026-12-01)
 
 ### Added

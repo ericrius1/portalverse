@@ -65,12 +65,12 @@ export interface UndergroundOpening {
 }
 
 const HAND_UNDERGROUND_OPENINGS: ReadonlyArray<UndergroundOpening> = [
-  // 1. Subway Iron & Terracotta Well-Spiral Shaft (SW Courtyard)
+  // 1. Subway Iron & Terracotta Well-Spiral Shaft (SW Courtyard, matches outerR = 4.30 exactly)
   { id: 'well-spiral-shaft', minX: -14.5, maxX: -5.9, minZ: 18.7, maxZ: 27.3 },
-  // 2. SW IND Subway Street Descent Stairwell (south of New York Movie)
-  { id: 'sw-ind-stair', minX: -13.2, maxX: -5.6, minZ: 5.8, maxZ: 8.6 },
-  // 3. NE IND Subway Street Descent Stairwell (north of Mobilgas)
-  { id: 'ne-ind-stair', minX: 5.6, maxX: 13.2, minZ: -24.4, maxZ: -21.4 },
+  // 2. SW IND Subway Street Descent Stairwell (matches sw-ind-descent bounds with zero gap)
+  { id: 'sw-ind-stair', minX: -13.0, maxX: -5.8, minZ: 5.8, maxZ: 8.6 },
+  // 3. NE IND Subway Street Descent Stairwell (matches ne-ind-descent bounds with zero gap)
+  { id: 'ne-ind-stair', minX: 5.8, maxX: 13.0, minZ: -24.4, maxZ: -21.4 },
 ];
 
 /** Hand-built openings + the district's cellar stairwells and subway station entrances. */
@@ -172,17 +172,17 @@ const HAND_LINEAR_STAIRS: ReadonlyArray<LinearStair> = [
     startY: SIDEWALK_Y,
     endY: FLOOR_2_Y,
   },
-  // 6. Early Sunday 2F -> 3F Atelier Roof Stair (2.6 m wide, 4.4 -> 8.6)
+  // 6. Early Sunday 2F -> 3F Atelier Roof Stair (2.6 m wide, 4.4 -> 8.6, after a 1.4 m 2F landing)
   {
     id: 'early-sunday-3f-stair',
     label: '3F Early Sunday Atelier Stairs',
     minX: 15.6,
     maxX: 18.2,
-    minZ: 17.2,
-    maxZ: 24.4,
+    minZ: 18.6,
+    maxZ: 25.8,
     axis: 'z',
-    startCoord: 17.2,
-    endCoord: 24.4,
+    startCoord: 18.6,
+    endCoord: 25.8,
     startY: FLOOR_2_Y,
     endY: FLOOR_3_Y,
   },
@@ -222,14 +222,14 @@ export interface SpiralStair {
 }
 
 const HAND_SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
-  // 1. Subway Iron & Terracotta Well-Spiral (-8.4 <-> -4.2 <-> 0.14 <-> 4.4)
+  // 1. Subway Iron & Terracotta Well-Spiral (-8.4 <-> -4.2 <-> 0.14 <-> 4.4), outerR = 4.30 matches shaft exactly
   {
     id: 'subway-well-spiral',
     label: 'Subway Iron & Terracotta Well-Spiral',
     cx: -10.2,
     cz: 23.0,
     innerR: 1.55,
-    outerR: 4.15,
+    outerR: 4.3,
     startY: SUB_2_Y,
     endY: FLOOR_2_Y,
     turns: 3.0,
@@ -237,7 +237,7 @@ const HAND_SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
     theme: 'iron-terracotta',
     intermediateStops: [SUB_1_Y, SIDEWALK_Y],
   },
-  // 2. Art Deco Brass Grand Hotel Helix (0.14 <-> 16.0 <-> 58.0), north of the El corridor
+  // 2. Art Deco Brass Grand Hotel Helix (0.14 <-> 16.0 <-> 48.0 <-> 58.0), north of the El corridor
   {
     id: 'art-deco-helix',
     label: 'Art Deco Brass Grand Hotel Helix',
@@ -250,7 +250,7 @@ const HAND_SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
     turns: 10.0,
     startAngle: Math.PI,
     theme: 'art-deco-brass',
-    intermediateStops: [EL_TRAIN_Y],
+    intermediateStops: [EL_TRAIN_Y, MID_VIADUCT_Y],
   },
   // 3. Marble & Cedar Lighthouse Spiral (58.0 <-> 115.0 <-> 165.0)
   {
@@ -287,40 +287,43 @@ const HAND_WALKABLE_DECKS: ReadonlyArray<WalkableDeck> = [
   // Sub-2 Boiler Vault (-8.4 m)
   { id: 'sub2-boiler-vault', minX: -16.5, maxX: 6.5, minZ: 10.0, maxZ: 29.0, topY: SUB_2_Y },
 
-  // Sub-1 IND Subway 8th St Station (-4.2 m), cleanly framing open cutouts for the Well-Spiral & Boiler Vault stair!
+  // Sub-1 IND Subway 8th St Station (-4.2 m), flush with the Well-Spiral shaft & Boiler Vault stair!
   { id: 'sub1-north-concourse', minX: -24.0, maxX: 24.0, minZ: -26.0, maxZ: 12.0, topY: SUB_1_Y },
   { id: 'sub1-west-wing', minX: -24.0, maxX: -14.5, minZ: 12.0, maxZ: 29.0, topY: SUB_1_Y },
-  { id: 'sub1-mid-approach', minX: -14.5, maxX: -3.7, minZ: 12.0, maxZ: 18.7, topY: SUB_1_Y },
-  { id: 'sub1-mid-strip', minX: -5.9, maxX: -3.7, minZ: 18.7, maxZ: 29.0, topY: SUB_1_Y },
+  { id: 'sub1-mid-approach', minX: -14.5, maxX: -3.5, minZ: 12.0, maxZ: 18.7, topY: SUB_1_Y },
+  { id: 'sub1-mid-strip', minX: -5.9, maxX: -3.5, minZ: 18.7, maxZ: 29.0, topY: SUB_1_Y },
   { id: 'sub1-south-spiral-lip', minX: -14.5, maxX: -5.9, minZ: 27.3, maxZ: 29.0, topY: SUB_1_Y },
-  { id: 'sub1-south-boiler-lip', minX: -3.7, maxX: -0.3, minZ: 20.6, maxZ: 29.0, topY: SUB_1_Y },
-  { id: 'sub1-east-wing', minX: -0.3, maxX: 24.0, minZ: 12.0, maxZ: 29.0, topY: SUB_1_Y },
+  { id: 'sub1-south-boiler-lip', minX: -3.5, maxX: -0.5, minZ: 20.4, maxZ: 29.0, topY: SUB_1_Y },
+  { id: 'sub1-east-wing', minX: -0.5, maxX: 24.0, minZ: 12.0, maxZ: 29.0, topY: SUB_1_Y },
 
   // 2F Chop Suey Tea Parlor (NW, 4.4 m) + West stair landing + Promenade Overpass Bridge
   { id: '2f-chop-suey-floor', minX: -18.5, maxX: -5.4, minZ: -17.0, maxZ: -6.2, topY: FLOOR_2_Y },
   { id: '2f-avenue-skybridge', minX: -6.0, maxX: 16.0, minZ: -14.2, maxZ: -11.0, topY: FLOOR_2_Y },
 
-  // 2F New York Movie Crimson Balcony (SW, 4.4 m) + Well-Spiral Bridge
-  { id: '2f-ny-movie-balcony', minX: -18.5, maxX: -5.6, minZ: 7.5, maxZ: 27.5, topY: FLOOR_2_Y },
+  // 2F New York Movie Crimson Balcony (SW, 4.4 m) + full landing ring around the Well-Spiral top
+  // + 2F Lantern Footbridge across Greenwich Ave linking Well-Spiral directly to 2F Early Sunday Gallery!
+  { id: '2f-ny-movie-balcony', minX: -18.5, maxX: -4.6, minZ: 7.5, maxZ: 28.8, topY: FLOOR_2_Y },
+  { id: '2f-lantern-footbridge', minX: -5.2, maxX: 6.8, minZ: 21.4, maxZ: 24.6, topY: FLOOR_2_Y },
 
   // 2F Early Sunday Morning East Gallery (SE, 4.4 m)
-  { id: '2f-early-sunday-gallery', minX: 6.2, maxX: 18.6, minZ: 7.5, maxZ: 24.6, topY: FLOOR_2_Y },
+  { id: '2f-early-sunday-gallery', minX: 6.2, maxX: 18.6, minZ: 7.5, maxZ: 26.8, topY: FLOOR_2_Y },
 
-  // 3F Early Sunday Atelier Rooftop (SE, 8.6 m)
-  { id: '3f-early-sunday-roof', minX: 6.2, maxX: 18.6, minZ: 8.0, maxZ: 25.0, topY: FLOOR_3_Y },
+  // 3F Early Sunday Atelier Rooftop (SE, 8.6 m) with full 2.2 m landing past the 3F stair top
+  { id: '3f-early-sunday-roof', minX: 6.2, maxX: 18.6, minZ: 8.0, maxZ: 28.0, topY: FLOOR_3_Y },
 
   // Elevated Iron "El" Train Platform (16.0 m), joined by a catwalk to the Art Deco Brass Helix landing
   { id: 'el-train-platform', minX: 6.5, maxX: 25.0, minZ: -7.5, maxZ: 3.5, topY: EL_TRAIN_Y },
   { id: 'el-helix-catwalk', minX: 21.0, maxX: 26.0, minZ: -15.0, maxZ: -7.0, topY: EL_TRAIN_Y },
-  { id: 'el-helix-landing', minX: 21.0, maxX: 37.0, minZ: -25.0, maxZ: -12.5, topY: EL_TRAIN_Y },
+  { id: 'el-helix-landing', minX: 21.0, maxX: 37.0, minZ: -25.5, maxZ: -12.5, topY: EL_TRAIN_Y },
   { id: 'el-train-skywalk-west', minX: -22.0, maxX: 7.5, minZ: -5.8, maxZ: -2.2, topY: EL_TRAIN_Y },
 
-  // Mid-Sky Steel Viaduct Observation Catwalk (48.0 m)
+  // Mid-Sky Steel Viaduct Observation Catwalk (48.0 m), connected directly to the Art Deco Helix
   { id: 'mid-viaduct-catwalk', minX: -24.0, maxX: 24.0, minZ: -31.5, maxZ: -24.5, topY: MID_VIADUCT_Y },
+  { id: 'mid-viaduct-helix-landing', minX: 23.0, maxX: 37.0, minZ: -26.3, maxZ: -13.0, topY: MID_VIADUCT_Y },
 
   // Rooms by the Sea Coastal Chamber & Sunlit Terrace (58.0 m) + the Helix summit landing
   { id: 'rooms-by-sea-terrace', minX: 6.0, maxX: 26.5, minZ: -15.5, maxZ: 8.5, topY: SEA_ROOMS_Y },
-  { id: 'helix-sea-landing', minX: 24.0, maxX: 37.0, minZ: -25.0, maxZ: -12.5, topY: SEA_ROOMS_Y },
+  { id: 'helix-sea-landing', minX: 24.0, maxX: 37.0, minZ: -25.5, maxZ: -12.5, topY: SEA_ROOMS_Y },
   // Coastal Boardwalk Skywalk linking Art Deco Helix (18, -2) to Lighthouse Spiral (-17, -24)
   { id: 'coastal-boardwalk-north', minX: 10.0, maxX: 16.5, minZ: -27.0, maxZ: -14.5, topY: SEA_ROOMS_Y },
   { id: 'coastal-boardwalk-west', minX: -24.5, maxX: 16.5, minZ: -29.5, maxZ: -18.5, topY: SEA_ROOMS_Y },
@@ -500,12 +503,19 @@ function computeDeckCutouts(d: WalkableDeck): Rect[] {
   for (const sp of SPIRAL_STAIRS) {
     const lo = Math.min(sp.startY, sp.endY);
     const hi = Math.max(sp.startY, sp.endY);
-    const r: Rect = { minX: sp.cx - sp.outerR, maxX: sp.cx + sp.outerR, minZ: sp.cz - sp.outerR, maxZ: sp.cz + sp.outerR };
-    if (d.topY > lo + 0.5 && d.topY <= hi + 0.01 && overlaps(r)) {
-      // Fully inside the deck: cut a round stairwell (the deck keeps its corners as a landing ring).
-      const inside = r.minX > d.minX && r.maxX < d.maxX && r.minZ > d.minZ && r.maxZ < d.maxZ;
-      if (inside) r.round = { cx: sp.cx, cz: sp.cz, r: sp.outerR + 0.1 };
-      holes.push(r);
+    // Keep the square outer cutout strictly larger than the circular stairwell hole (`outerR + 0.04`)
+    // so ExtrudeGeometry never creates a self-intersecting ring mesh around the spiral landing.
+    const boxHalf = sp.outerR + 0.18;
+    const rBox: Rect = { minX: sp.cx - boxHalf, maxX: sp.cx + boxHalf, minZ: sp.cz - boxHalf, maxZ: sp.cz + boxHalf };
+    const rTight: Rect = { minX: sp.cx - sp.outerR, maxX: sp.cx + sp.outerR, minZ: sp.cz - sp.outerR, maxZ: sp.cz + sp.outerR };
+    if (d.topY > lo + 0.5 && d.topY <= hi + 0.01 && overlaps(rTight)) {
+      const inside = rBox.minX > d.minX && rBox.maxX < d.maxX && rBox.minZ > d.minZ && rBox.maxZ < d.maxZ;
+      if (inside) {
+        rBox.round = { cx: sp.cx, cz: sp.cz, r: sp.outerR + 0.04 };
+        holes.push(rBox);
+      } else {
+        holes.push(rTight);
+      }
     }
   }
   for (const b of SOLID_OBSTACLES) {

@@ -40,7 +40,7 @@ import {
  */
 
 /** Lights reflected in wet surfaces at once (nearest to the eye). */
-export const WET_LIGHTS = 16;
+export const WET_LIGHTS = 24;
 const DROP_COUNT = 5200;
 const BOX = new THREE.Vector3(46, 26, 46);
 
@@ -168,9 +168,9 @@ export function createRainWeather(): RainWeather {
       return sum;
     })();
 
-    const fresnel = pow(float(1).sub(saturate(dot(normalWorld, view))), 4.0);
-    const wetness = mix(float(0.55), float(1.0), puddle).mul(uIntensity);
-    const streakAmt = mix(float(0.45), float(1.15), puddle).mul(fresnel.mul(0.6).add(0.4));
+    const fresnel = pow(float(1).sub(saturate(dot(normalWorld, view))), 3.6);
+    const wetness = mix(float(0.5), float(0.95), puddle).mul(uIntensity);
+    const streakAmt = mix(float(0.65), float(1.55), puddle).mul(fresnel.mul(0.6).add(0.45));
     return {
       puddle: puddle.mul(up),
       wetness: wetness.mul(up.mul(0.6).add(0.4)),
@@ -186,14 +186,14 @@ export function createRainWeather(): RainWeather {
     patched.add(material);
     const w = wetNodes(kind);
     const baseColor = (material.colorNode as ReturnType<typeof vec4> | null) ?? materialColor;
-    // Wet things are darker and more saturated; standing water darker still.
-    material.colorNode = vec4(baseColor.xyz.mul(mix(float(1.0), float(0.48), w.wetness)), 1);
+    // Wet things stay luminous enough for 1980s neon readability while still showing crisp glossy puddles.
+    material.colorNode = vec4(baseColor.xyz.mul(mix(float(1.0), float(0.66), w.wetness)), 1);
     const baseRough = (material.roughnessNode as ReturnType<typeof float> | null) ?? materialRoughness;
-    material.roughnessNode = mix(baseRough, mix(float(0.22), float(0.04), w.puddle), w.wetness);
+    material.roughnessNode = mix(baseRough, mix(float(0.2), float(0.04), w.puddle), w.wetness);
     material.normalNode = transformNormalToView(w.n);
     const baseEmissive = material.emissiveNode as ReturnType<typeof vec3> | null;
-    // A faint sky sheen in the puddles plus the lights' streaks.
-    const sheen = vec3(0.16, 0.19, 0.24).mul(w.fresnel).mul(w.puddle).mul(uIntensity);
+    // Luminous twilight-neon sheen in the puddles plus vivid streaked reflections of overhead signs.
+    const sheen = vec3(0.24, 0.28, 0.36).mul(w.fresnel).mul(w.puddle).mul(uIntensity);
     material.emissiveNode = baseEmissive ? baseEmissive.add(w.gleam).add(sheen) : w.gleam.add(sheen);
     material.needsUpdate = true;
   };
