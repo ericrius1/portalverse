@@ -2,6 +2,23 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Nighthawks Quarter: Blender-modeled landmarks, skyline, vehicles & figures (`eric-hopper-nighthawks`) (2026-12-01)
+
+### Added
+
+- **28 Blender-built GLBs** (`worlds/eric-hopper-nighthawks/assets/`, scripts in `tools/build_hopper_*.py`, re-runnable with `Blender --background --python`):
+  - Hero landmarks authored in world coordinates: Nighthawks corner diner (rounded glass prow, 3D PHILLIES / 5¢ CIGARS letters, horseshoe counter, stools, urns), Early Sunday Morning shopfront row (real window recesses, half-drawn shades, dentil cornice), New York Movie theatre (bulb-lined marquee, MOVIE blade sign), roadside "GAS" station (globe-top pumps, pole sign), Cape Cod lighthouse + keeper's cottage.
+  - Instanced skyline kit: brick walkup with fire escape, 1930s apartment block, two Art Deco towers (setbacks, piers, lit crown), far-LOD lowrise, cedar water tower, coastal pine.
+  - 1940s checker cab, coupe, milk truck, police sedan, limo, streetcar and IND/El train car; seated and standing Hopper figures (fedora man, woman in red, counterman, overcoat man, usherette); cast-iron streetlamp, hydrant, modeled-stripe barber pole, bench.
+- `models.ts`: loads the kit, keeps each GLB as one geometry per material, and places copies with `InstancedMesh` (one draw per material per model, however many copies). `glow_*` materials follow the day/night lamp cycle; `glass_*` render transparent.
+- Spiral stairs get rounded treads and a continuous brass helical handrail.
+
+### Design & engineering decisions
+
+- **Why:** the room read as low-poly boxes. Detail now comes from modeled geometry, not more draw calls: the whole skyline is ~6 instanced kit pieces, every vehicle class is one instanced set updated per frame, and all assets are solid-colour PBR (no textures) to stay small (room 4.8 / 12 MiB).
+- Solid colliders, walkable decks and portal path are unchanged; every landmark was modeled to fit its existing footprint/collider so physics and visuals still agree.
+- `architecture.ts` / `transit.ts` take the kit as an optional argument. If the GLBs fail to load (or in unit tests) the room falls back to its original primitives, so it never breaks.
+
 ## Sector 9 Megacity 3×/5× Expansion, Multi-Level Subways, Hover-Cars, Wide/Spiral Stairs, Emergent Stories + New Edward Hopper World (`eric-hopper-nighthawks`) (2026-12-01)
 
 ### Added

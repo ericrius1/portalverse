@@ -321,7 +321,7 @@ describe('Hopper painterly light cycle, WebGPU/TSL architecture & performance bu
   });
 
   it('strictly obeys Three.js WebGPU + TSL r181+ import rules across all room files', () => {
-    const files = ['index.ts', 'terrain.ts', 'shaders.ts', 'architecture.ts', 'transit.ts', 'storyEngine.ts', 'audioHud.ts'];
+    const files = ['index.ts', 'terrain.ts', 'shaders.ts', 'architecture.ts', 'transit.ts', 'storyEngine.ts', 'audioHud.ts', 'models.ts'];
     for (const file of files) {
       const src = readFileSync(resolve(__dirname, file), 'utf8');
       expect(src).not.toMatch(/from\s+['"]three['"]/);

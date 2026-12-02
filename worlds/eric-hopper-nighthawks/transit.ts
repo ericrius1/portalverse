@@ -9,6 +9,18 @@ import {
   sampleWovenThreadPose,
 } from './terrain';
 import { createResourceBag, type ResourceBag } from './architecture';
+import { instanceModel, type HopperKit, type HopperModelId, type ModelInstances } from './models';
+
+const VEHICLE_MODEL: Record<VehicleClassId, HopperModelId> = {
+  'checker-cab': 'checkerCab',
+  'black-coupe': 'coupe',
+  'milk-truck': 'milkTruck',
+  'nypd-squad': 'police',
+  'streamliner-limo': 'limo',
+  'wooden-streetcar': 'streetcar',
+};
+/** Native length (X) of `train_car.glb`; cars are stretched to each line's carLength. */
+const TRAIN_MODEL_LENGTH = 9.4;
 
 export type VehicleClassId =
   | 'checker-cab'
@@ -198,7 +210,7 @@ export interface HopperTransitHandles {
  * - Coherent "Woven Thread" Brass-and-Sunlight Promenade (1 InstancedMesh brass medallions + 1 InstancedMesh chapter sconces)
  * - 18 Hidden Hopper Secrets (1 InstancedMesh floating golden halos)
  */
-export function buildHopperTransitAndThread(): HopperTransitHandles {
+export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandles {
   const bag = createResourceBag();
   const root = new THREE.Group();
   root.name = 'hopper-transit-and-thread-root';
@@ -240,7 +252,12 @@ export function buildHopperTransitAndThread(): HopperTransitHandles {
   }
   if (trainBodies.instanceColor) trainBodies.instanceColor.needsUpdate = true;
   if (trainWindows.instanceColor) trainWindows.instanceColor.needsUpdate = true;
-  root.add(trainBodies, trainWindows);
+  // Blender train cars replace the box hulls when the model kit is loaded.
+  const trainModels: ModelInstances | null = kit
+    ? instanceModel(kit.models.trainCar, totalTrainCars, 'hopper-train-cars', { dynamic: true })
+    : null;
+  if (trainModels) root.add(trainModels.group);
+  else root.add(trainBodies, trainWindows);
 
   // 2. SIX VINTAGE 1940s VEHICLE CLASSES (3 InstancedMeshes total across street & elevated boulevard lanes!)
   const vehicles: VehicleInstance[] = [];
@@ -303,7 +320,24 @@ export function buildHopperTransitAndThread(): HopperTransitHandles {
   if (vehBodies.instanceColor) vehBodies.instanceColor.needsUpdate = true;
   if (vehCabins.instanceColor) vehCabins.instanceColor.needsUpdate = true;
   if (vehAccents.instanceColor) vehAccents.instanceColor.needsUpdate = true;
-  root.add(vehBodies, vehCabins, vehAccents);
+  // Blender 1940s vehicles: one instanced set per class; `vehicleSlot[i]` maps vehicle i to its slot in its class set.
+  const vehicleModels = new Map<VehicleClassId, ModelInstances>();
+  const vehicleSlot: number[] = [];
+  if (kit) {
+    const perClass = new Map<VehicleClassId, number>();
+    for (const v of vehicles) {
+      const n = perClass.get(v.spec.id) ?? 0;
+      vehicleSlot.push(n);
+      perClass.set(v.spec.id, n + 1);
+    }
+    for (const [cid, n] of perClass) {
+      const inst = instanceModel(kit.models[VEHICLE_MODEL[cid]], n, `hopper-vehicles-${cid}`, { dynamic: true });
+      vehicleModels.set(cid, inst);
+      root.add(inst.group);
+    }
+  } else {
+    root.add(vehBodies, vehCabins, vehAccents);
+  }
 
   // 3. COHERENT "WOVEN THREAD" BRASS-AND-SUNLIGHT PROMENADE (1 InstancedMesh brass medallions + 1 InstancedMesh sconces!)
   const MEDALLION_COUNT = 128;
@@ -381,6 +415,15 @@ export function buildHopperTransitAndThread(): HopperTransitHandles {
       for (let c = 0; c < line.cars; c++) {
         const cx = headX + trailSign * c * spacing;
         dummy.position.set(cx, line.y + 1.4, line.z);
+        if (trainModels) {
+          dummy.position.set(cx, line.y, line.z);
+          dummy.rotation.set(0, line.speed >= 0 ? 0 : Math.PI, 0);
+          dummy.scale.set(line.carLength / TRAIN_MODEL_LENGTH, 1, 1);
+          dummy.updateMatrix();
+          trainModels.setMatrixAt(carIdx, dummy.matrix);
+          carIdx++;
+          continue;
+        }
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(line.carLength, 1, 1);
         dummy.updateMatrix();
@@ -393,14 +436,27 @@ export function buildHopperTransitAndThread(): HopperTransitHandles {
         carIdx++;
       }
     }
-    trainBodies.instanceMatrix.needsUpdate = true;
-    trainWindows.instanceMatrix.needsUpdate = true;
+    if (trainModels) trainModels.commit();
+    else {
+      trainBodies.instanceMatrix.needsUpdate = true;
+      trainWindows.instanceMatrix.needsUpdate = true;
+    }
 
     // Update 6 Vintage 1940s Vehicle Classes
     vehicles.forEach((v, i) => {
       const wrapped = (((elapsed * v.speed) / v.span + v.phase) % 1 + 1) % 1;
       const vx = (wrapped - 0.5) * v.span;
       const dirSign = v.speed >= 0 ? 1 : -1;
+
+      const model = vehicleModels.get(v.spec.id);
+      if (model) {
+        dummy.position.set(vx, v.y, v.z);
+        dummy.rotation.set(0, dirSign > 0 ? 0 : Math.PI, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        model.setMatrixAt(vehicleSlot[i], dummy.matrix);
+        return;
+      }
 
       // Hull
       dummy.position.set(vx, v.y + 0.28 + v.spec.bodyHeight * 0.5, v.z);
@@ -433,9 +489,13 @@ export function buildHopperTransitAndThread(): HopperTransitHandles {
       dummy.updateMatrix();
       vehAccents.setMatrixAt(i, dummy.matrix);
     });
-    vehBodies.instanceMatrix.needsUpdate = true;
-    vehCabins.instanceMatrix.needsUpdate = true;
-    vehAccents.instanceMatrix.needsUpdate = true;
+    if (vehicleModels.size > 0) {
+      for (const m of vehicleModels.values()) m.commit();
+    } else {
+      vehBodies.instanceMatrix.needsUpdate = true;
+      vehCabins.instanceMatrix.needsUpdate = true;
+      vehAccents.instanceMatrix.needsUpdate = true;
+    }
 
     // Gentle hover & rotation on 18 Golden Hopper Secret Halos (found secrets settle softly into subtle floor rings)
     HOPPER_SECRETS.forEach((sec, i) => {
@@ -457,7 +517,11 @@ export function buildHopperTransitAndThread(): HopperTransitHandles {
   return {
     root,
     bag,
-    drawCallCount: 8,
+    drawCallCount: kit
+      ? 3 +
+        (trainModels?.meshes.length ?? 0) +
+        [...vehicleModels.values()].reduce((n, m) => n + m.meshes.length, 0)
+      : 8,
     update,
   };
 }

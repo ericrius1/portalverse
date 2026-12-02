@@ -20,6 +20,7 @@ import {
 } from './shaders';
 import { buildHopperArchitecture } from './architecture';
 import { buildHopperTransitAndThread } from './transit';
+import { loadHopperKit, type HopperKit } from './models';
 import {
   checkSecretDiscovery,
   checkStoryStepProximity,
@@ -76,13 +77,24 @@ export default defineRoom('eric-hopper-nighthawks', {
     await ctx.breathe();
 
     // 3. Monumental Hopper Architecture, 3 Spiral Staircases, Skyline & Unified 3-PointLight Rig
-    const arch = buildHopperArchitecture(textures, shaderUniforms);
+    // Blender-built model kit (landmarks, skyline, vehicles, figures, street furniture). If it fails to
+    // load, the room still works with its primitive stand-ins.
+    let kit: HopperKit | undefined;
+    try {
+      kit = await loadHopperKit();
+    } catch (err) {
+      console.warn('[eric-hopper-nighthawks] model kit failed to load; using primitive fallbacks', err);
+    }
+
+    await ctx.breathe();
+
+    const arch = buildHopperArchitecture(textures, shaderUniforms, kit);
     root.add(arch.root);
 
     await ctx.breathe();
 
     // 4. Multi-Level 1940s Transit, 6 Vintage Vehicle Classes, Brass Woven Thread & 18 Secret Halos
-    const transit = buildHopperTransitAndThread();
+    const transit = buildHopperTransitAndThread(kit);
     root.add(transit.root);
 
     // 5. 100% GPU-Animated Distant Traffic Light-Streams & Diagonal Sunlit Dust Motes (0 ms CPU)
@@ -394,6 +406,7 @@ export default defineRoom('eric-hopper-nighthawks', {
       (gpuTrafficAndMotes.material as THREE.Material).dispose();
       transit.bag.dispose();
       arch.bag.dispose();
+      kit?.dispose();
       textures.dispose();
       root.clear();
     });
