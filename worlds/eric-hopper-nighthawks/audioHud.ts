@@ -403,15 +403,11 @@ export function createHopperHud(callbacks: HopperHudCallbacks): HopperHud {
 
     if (data.bookWanderActive && data.activeBookPage) {
       bookCard.style.display = 'block';
-      bookPageNumEl.textContent = `Anthology Page ${data.activeBookPage.pageNumber}`;
+      bookPageNumEl.textContent = `Page ${data.activeBookPage.pageNumber}`;
       bookSubtitleEl.textContent = data.activeBookPage.subtitle;
       bookHeadingEl.textContent = data.activeBookPage.title;
       bookProseEl.textContent = data.activeBookPage.body;
-      const latestPage = data.storyState.chroniclePages[data.storyState.chroniclePages.length - 1];
-      bookChronicleFoot.textContent =
-        latestPage && latestPage.kind !== 'chapter'
-          ? `Live Chronicle (p. ${latestPage.pageNumber}): ${latestPage.title}`
-          : 'Book-Wander · Gliding along the Brass Woven Thread';
+      bookChronicleFoot.textContent = 'A Day in the Life · move or press [B] to walk on your own';
     } else {
       bookCard.style.display = 'none';
     }

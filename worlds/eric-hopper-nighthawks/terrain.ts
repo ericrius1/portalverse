@@ -1,5 +1,7 @@
 import type { RoomCollider, Vec3Tuple } from '@portalverse/core/types';
 import { NO_GROUND } from '@portalverse/core/rooms/kit';
+import { consumeCarry, rideableFloorHeight } from './rideables';
+import { DISTRICT, HELIX, cityGroundHeight, districtBuildingAt } from './district';
 
 export const ENTRANCE_Z = 36.25;
 export const EXIT_Z = -36.25;
@@ -25,10 +27,10 @@ export const LIGHTHOUSE_Y = 165.0;
 
 /** Walk & flight envelope passed to ctx.setWalkBounds. */
 export const HOPPER_WALK_BOUNDS = {
-  minX: -155,
-  maxX: 155,
-  minZ: -155,
-  maxZ: 155,
+  minX: -350,
+  maxX: 350,
+  minZ: -350,
+  maxZ: 350,
   maxY: 210,
 } as const;
 
@@ -62,7 +64,7 @@ export interface UndergroundOpening {
   maxZ: number;
 }
 
-export const UNDERGROUND_OPENINGS: ReadonlyArray<UndergroundOpening> = [
+const HAND_UNDERGROUND_OPENINGS: ReadonlyArray<UndergroundOpening> = [
   // 1. Subway Iron & Terracotta Well-Spiral Shaft (SW Courtyard)
   { id: 'well-spiral-shaft', minX: -14.5, maxX: -5.9, minZ: 18.7, maxZ: 27.3 },
   // 2. SW IND Subway Street Descent Stairwell (south of New York Movie)
@@ -71,8 +73,12 @@ export const UNDERGROUND_OPENINGS: ReadonlyArray<UndergroundOpening> = [
   { id: 'ne-ind-stair', minX: 5.6, maxX: 13.2, minZ: -24.4, maxZ: -21.4 },
 ];
 
+/** Hand-built openings + the district's cellar stairwells and subway station entrances. */
+export const UNDERGROUND_OPENINGS: ReadonlyArray<UndergroundOpening> = [...HAND_UNDERGROUND_OPENINGS, ...DISTRICT.openings];
+
 export function isInsideUndergroundOpening(x: number, z: number): boolean {
-  for (const op of UNDERGROUND_OPENINGS) {
+  for (const i of gridQuery(spatialIndex().openings, x, z)) {
+    const op = UNDERGROUND_OPENINGS[i];
     if (x >= op.minX && x <= op.maxX && z >= op.minZ && z <= op.maxZ) return true;
   }
   return false;
@@ -91,9 +97,11 @@ export interface LinearStair {
   endCoord: number;
   startY: number;
   endY: number;
+  /** Tread look: stone (default), oak (interiors), iron (fire escapes). */
+  style?: 'stone' | 'oak' | 'iron';
 }
 
-export const LINEAR_STAIRS: ReadonlyArray<LinearStair> = [
+const HAND_LINEAR_STAIRS: ReadonlyArray<LinearStair> = [
   // 1. SW IND Subway Descent (2.8 m wide, descends West from Street 0.14 -> Sub-1 -4.2)
   {
     id: 'sw-ind-descent',
@@ -194,6 +202,8 @@ export const LINEAR_STAIRS: ReadonlyArray<LinearStair> = [
   },
 ];
 
+export const LINEAR_STAIRS: ReadonlyArray<LinearStair> = [...HAND_LINEAR_STAIRS, ...DISTRICT.linearStairs];
+
 /** True multi-turn walkable spiral staircases. */
 export interface SpiralStair {
   id: string;
@@ -211,7 +221,7 @@ export interface SpiralStair {
   intermediateStops: ReadonlyArray<number>;
 }
 
-export const SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
+const HAND_SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
   // 1. Subway Iron & Terracotta Well-Spiral (-8.4 <-> -4.2 <-> 0.14 <-> 4.4)
   {
     id: 'subway-well-spiral',
@@ -227,14 +237,14 @@ export const SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
     theme: 'iron-terracotta',
     intermediateStops: [SUB_1_Y, SIDEWALK_Y],
   },
-  // 2. Art Deco Brass Grand Hotel Helix (0.14 <-> 16.0 <-> 58.0)
+  // 2. Art Deco Brass Grand Hotel Helix (0.14 <-> 16.0 <-> 58.0), north of the El corridor
   {
     id: 'art-deco-helix',
     label: 'Art Deco Brass Grand Hotel Helix',
-    cx: 18.0,
-    cz: -2.0,
-    innerR: 2.1,
-    outerR: 5.0,
+    cx: HELIX.cx,
+    cz: HELIX.cz,
+    innerR: HELIX.innerR,
+    outerR: HELIX.outerR,
     startY: SIDEWALK_Y,
     endY: SEA_ROOMS_Y,
     turns: 10.0,
@@ -259,6 +269,8 @@ export const SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [
   },
 ];
 
+export const SPIRAL_STAIRS: ReadonlyArray<SpiralStair> = [...HAND_SPIRAL_STAIRS, ...DISTRICT.spiralStairs];
+
 /** Walkable elevated decks, underground stations, balconies & coastal terraces. */
 export interface WalkableDeck {
   id: string;
@@ -267,9 +279,11 @@ export interface WalkableDeck {
   minZ: number;
   maxZ: number;
   topY: number;
+  /** Surface look; hand-built decks pick theirs by elevation. */
+  style?: 'oak' | 'planks' | 'roof' | 'concrete' | 'tile' | 'track' | 'iron';
 }
 
-export const WALKABLE_DECKS: ReadonlyArray<WalkableDeck> = [
+const HAND_WALKABLE_DECKS: ReadonlyArray<WalkableDeck> = [
   // Sub-2 Boiler Vault (-8.4 m)
   { id: 'sub2-boiler-vault', minX: -16.5, maxX: 6.5, minZ: 10.0, maxZ: 29.0, topY: SUB_2_Y },
 
@@ -295,15 +309,18 @@ export const WALKABLE_DECKS: ReadonlyArray<WalkableDeck> = [
   // 3F Early Sunday Atelier Rooftop (SE, 8.6 m)
   { id: '3f-early-sunday-roof', minX: 6.2, maxX: 18.6, minZ: 8.0, maxZ: 25.0, topY: FLOOR_3_Y },
 
-  // Elevated Iron "El" Train Platform (16.0 m) connected directly to Art Deco Brass Helix
+  // Elevated Iron "El" Train Platform (16.0 m), joined by a catwalk to the Art Deco Brass Helix landing
   { id: 'el-train-platform', minX: 6.5, maxX: 25.0, minZ: -7.5, maxZ: 3.5, topY: EL_TRAIN_Y },
+  { id: 'el-helix-catwalk', minX: 21.0, maxX: 26.0, minZ: -15.0, maxZ: -7.0, topY: EL_TRAIN_Y },
+  { id: 'el-helix-landing', minX: 21.0, maxX: 37.0, minZ: -25.0, maxZ: -12.5, topY: EL_TRAIN_Y },
   { id: 'el-train-skywalk-west', minX: -22.0, maxX: 7.5, minZ: -5.8, maxZ: -2.2, topY: EL_TRAIN_Y },
 
   // Mid-Sky Steel Viaduct Observation Catwalk (48.0 m)
   { id: 'mid-viaduct-catwalk', minX: -24.0, maxX: 24.0, minZ: -31.5, maxZ: -24.5, topY: MID_VIADUCT_Y },
 
-  // Rooms by the Sea Coastal Chamber & Sunlit Terrace (58.0 m)
+  // Rooms by the Sea Coastal Chamber & Sunlit Terrace (58.0 m) + the Helix summit landing
   { id: 'rooms-by-sea-terrace', minX: 6.0, maxX: 26.5, minZ: -15.5, maxZ: 8.5, topY: SEA_ROOMS_Y },
+  { id: 'helix-sea-landing', minX: 24.0, maxX: 37.0, minZ: -25.0, maxZ: -12.5, topY: SEA_ROOMS_Y },
   // Coastal Boardwalk Skywalk linking Art Deco Helix (18, -2) to Lighthouse Spiral (-17, -24)
   { id: 'coastal-boardwalk-north', minX: 10.0, maxX: 16.5, minZ: -27.0, maxZ: -14.5, topY: SEA_ROOMS_Y },
   { id: 'coastal-boardwalk-west', minX: -24.5, maxX: 16.5, minZ: -29.5, maxZ: -18.5, topY: SEA_ROOMS_Y },
@@ -315,6 +332,8 @@ export const WALKABLE_DECKS: ReadonlyArray<WalkableDeck> = [
   { id: 'lighthouse-belvedere', minX: -28.0, maxX: -6.5, minZ: -34.5, maxZ: -13.5, topY: LIGHTHOUSE_Y },
 ];
 
+export const WALKABLE_DECKS: ReadonlyArray<WalkableDeck> = [...HAND_WALKABLE_DECKS, ...DISTRICT.decks];
+
 /** Solid building cores & columns (strictly clear of the |X| <= 4.5 portal avenue and all stairs/spirals). */
 export interface SolidBox {
   minX: number;
@@ -325,39 +344,83 @@ export interface SolidBox {
   maxY: number;
 }
 
-export const SOLID_OBSTACLES: ReadonlyArray<SolidBox> = [
+const HAND_SOLID_OBSTACLES: ReadonlyArray<SolidBox> = [
   // Phillies Nighthawks Diner back kitchen wall (open counter walkable from East/South)
   { minX: -15.0, maxX: -12.6, minZ: -15.0, maxZ: -7.5, minY: 0, maxY: 4.1 },
   // Early Sunday Morning terracotta shopfront solid interior block
   { minX: 8.6, maxX: 15.0, minZ: 9.2, maxZ: 22.8, minY: 0, maxY: 8.3 },
   // New York Movie Theatre solid back auditorium block (lobby & foyer remain walkable)
-  { minX: -15.2, maxX: -12.4, minZ: 9.5, maxZ: 18.2, minY: 0, maxY: 4.1 },
+  { minX: -15.2, maxX: -12.4, minZ: 9.5, maxZ: 18.2, minY: 0, maxY: 8.6 },
   // Mobilgas Roadside Station rear office booth (canopy & pumps stay walkable)
   { minX: 12.6, maxX: 15.4, minZ: -17.5, maxZ: -10.8, minY: 0, maxY: 4.2 },
   // Cape Cod Lighthouse cylindrical-approx tower core (centered at (-22, -29) on the 165m deck)
   { minX: -24.4, maxX: -19.6, minZ: -31.4, maxZ: -26.6, minY: LIGHTHOUSE_Y, maxY: LIGHTHOUSE_Y + 26.0 },
   // Spiral Stair Central Structural Columns (inside innerR so players glide smoothly around the core)
   { minX: -11.4, maxX: -9.0, minZ: 21.8, maxZ: 24.2, minY: SUB_2_Y, maxY: FLOOR_2_Y + 2.5 },
-  { minX: 16.3, maxX: 19.7, minZ: -3.7, maxZ: -0.3, minY: 0, maxY: SEA_ROOMS_Y + 3.0 },
-  { minX: -18.8, maxX: -15.2, minZ: -25.8, maxZ: -22.2, minY: SEA_ROOMS_Y, maxY: LIGHTHOUSE_Y + 3.0 },
+  { minX: HELIX.cx - 1.45, maxX: HELIX.cx + 1.45, minZ: HELIX.cz - 1.45, maxZ: HELIX.cz + 1.45, minY: 0, maxY: SEA_ROOMS_Y + 3.0 },
+  { minX: -18.5, maxX: -15.5, minZ: -25.5, maxZ: -22.5, minY: SEA_ROOMS_Y, maxY: LIGHTHOUSE_Y + 3.0 },
 ];
+
+/** Hand-built cores + every district wall, rail, column and outer-city building. */
+export const SOLID_OBSTACLES: ReadonlyArray<SolidBox> = [...HAND_SOLID_OBSTACLES, ...DISTRICT.solids];
+
+// ---------------------------------------------------------------------------------------------------------
+// Uniform-grid spatial index over the (fixed) physics data: stationHeight and the collider only look at the
+// handful of decks / stairs / solids in the player's 8 m cell instead of scanning thousands each frame.
+// ---------------------------------------------------------------------------------------------------------
+const GRID_CELL = 8;
+const GRID_MIN = -368;
+const GRID_N = 92;
+const NO_ITEMS: number[] = [];
+type CellList = Array<number[] | undefined>;
+interface SpatialIndex {
+  decks: CellList;
+  stairs: CellList;
+  spirals: CellList;
+  solids: CellList;
+  openings: CellList;
+}
+function gridInsert(grid: CellList, i: number, minX: number, maxX: number, minZ: number, maxZ: number): void {
+  const c0 = Math.max(0, Math.floor((minX - GRID_MIN) / GRID_CELL));
+  const c1 = Math.min(GRID_N - 1, Math.floor((maxX - GRID_MIN) / GRID_CELL));
+  const r0 = Math.max(0, Math.floor((minZ - GRID_MIN) / GRID_CELL));
+  const r1 = Math.min(GRID_N - 1, Math.floor((maxZ - GRID_MIN) / GRID_CELL));
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const k = r * GRID_N + c;
+      (grid[k] ??= []).push(i);
+    }
+  }
+}
+function gridQuery(grid: CellList, x: number, z: number): number[] {
+  const c = Math.floor((x - GRID_MIN) / GRID_CELL);
+  const r = Math.floor((z - GRID_MIN) / GRID_CELL);
+  if (c < 0 || r < 0 || c >= GRID_N || r >= GRID_N) return NO_ITEMS;
+  return grid[r * GRID_N + c] ?? NO_ITEMS;
+}
+let SPATIAL: SpatialIndex | null = null;
+function spatialIndex(): SpatialIndex {
+  if (SPATIAL) return SPATIAL;
+  const mk = (): CellList => new Array(GRID_N * GRID_N);
+  const idx: SpatialIndex = { decks: mk(), stairs: mk(), spirals: mk(), solids: mk(), openings: mk() };
+  WALKABLE_DECKS.forEach((d, i) => gridInsert(idx.decks, i, d.minX, d.maxX, d.minZ, d.maxZ));
+  LINEAR_STAIRS.forEach((s, i) => gridInsert(idx.stairs, i, s.minX - 0.5, s.maxX + 0.5, s.minZ - 0.5, s.maxZ + 0.5));
+  SPIRAL_STAIRS.forEach((s, i) => gridInsert(idx.spirals, i, s.cx - s.outerR - 0.6, s.cx + s.outerR + 0.6, s.cz - s.outerR - 0.6, s.cz + s.outerR + 0.6));
+  SOLID_OBSTACLES.forEach((b, i) => gridInsert(idx.solids, i, b.minX - 1.6, b.maxX + 1.6, b.minZ - 1.6, b.maxZ + 1.6));
+  UNDERGROUND_OPENINGS.forEach((o, i) => gridInsert(idx.openings, i, o.minX, o.maxX, o.minZ, o.maxZ));
+  SPATIAL = idx;
+  return idx;
+}
 
 /**
  * Street-level ground surface height (`Y = 0` on Greenwich Ave & 14th St, gently rising to `+0.14 m` on sidewalks).
  * Returns `NO_GROUND` outside the main city street plate (`|X| > 52` or `|Z| > 52`) so falling works cleanly.
  */
 export function groundHeight(x: number, z: number): number {
-  if (Math.abs(x) > 54 || Math.abs(z) > 54) return NO_GROUND;
-
-  // Keep the entire portal-to-portal North-South avenue (|X| <= 4.5) and perpendicular boulevard (|Z| <= 5.6) flat at Y = 0
-  const ax = Math.abs(x);
-  const az = Math.abs(z);
-  if (ax <= AVENUE_HALF_WIDTH || az <= CROSS_ROAD_HALF_WIDTH) return STREET_Y;
-
-  // Smooth 0.35 m curb transition onto +0.14 m corner sidewalks
-  const tx = Math.min(1, (ax - AVENUE_HALF_WIDTH) / 0.35);
-  const tz = Math.min(1, (az - CROSS_ROAD_HALF_WIDTH) / 0.35);
-  return SIDEWALK_Y * tx * tz;
+  // Manhattan grid: Greenwich Ave (|X| <= 4.5) and 14th St (|Z| <= 5.6) plus avenues every 70 m and cross
+  // streets every 42 m stay flat at Y = 0; blocks sit on +0.14 m sidewalks (0.35 m curb ramp). The island ends
+  // at ±348 m (seawall), past which there is no ground.
+  return cityGroundHeight(x, z, NO_GROUND);
 }
 
 /**
@@ -411,6 +474,101 @@ export function sampleSpiralStairHeight(
  * - Uses `reachY = fromY + 1.45` and `0.40 m` lateral cushion on wide staircases so players
  *   NEVER fall through going up or down!
  */
+export interface Rect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Set on spiral stairwells: the real opening is this circle; the rect is its bounding square. */
+  round?: { cx: number; cz: number; r: number };
+}
+
+/**
+ * Openings cut through a deck slab so nothing pokes through it: stairwells for any linear or spiral stair
+ * that climbs up to (or through) the deck's level, and building footprints whose solid core spans it.
+ */
+function computeDeckCutouts(d: WalkableDeck): Rect[] {
+  const holes: Rect[] = [];
+  const overlaps = (r: Rect) => r.minX < d.maxX && r.maxX > d.minX && r.minZ < d.maxZ && r.maxZ > d.minZ;
+  for (const s of LINEAR_STAIRS) {
+    const lo = Math.min(s.startY, s.endY);
+    const hi = Math.max(s.startY, s.endY);
+    if (d.topY > lo + 0.5 && d.topY <= hi + 0.01 && overlaps(s)) {
+      holes.push({ minX: s.minX, maxX: s.maxX, minZ: s.minZ, maxZ: s.maxZ });
+    }
+  }
+  for (const sp of SPIRAL_STAIRS) {
+    const lo = Math.min(sp.startY, sp.endY);
+    const hi = Math.max(sp.startY, sp.endY);
+    const r: Rect = { minX: sp.cx - sp.outerR, maxX: sp.cx + sp.outerR, minZ: sp.cz - sp.outerR, maxZ: sp.cz + sp.outerR };
+    if (d.topY > lo + 0.5 && d.topY <= hi + 0.01 && overlaps(r)) {
+      // Fully inside the deck: cut a round stairwell (the deck keeps its corners as a landing ring).
+      const inside = r.minX > d.minX && r.maxX < d.maxX && r.minZ > d.minZ && r.maxZ < d.maxZ;
+      if (inside) r.round = { cx: sp.cx, cz: sp.cz, r: sp.outerR + 0.1 };
+      holes.push(r);
+    }
+  }
+  for (const b of SOLID_OBSTACLES) {
+    if (d.topY > b.minY + 0.3 && d.topY < b.maxY - 0.3 && overlaps(b)) {
+      holes.push({ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ });
+    }
+  }
+  return holes;
+}
+
+function subtractRect(a: Rect, h: Rect): Rect[] {
+  if (h.minX >= a.maxX || h.maxX <= a.minX || h.minZ >= a.maxZ || h.maxZ <= a.minZ) return [a];
+  const out: Rect[] = [];
+  const minZ = Math.max(a.minZ, h.minZ);
+  const maxZ = Math.min(a.maxZ, h.maxZ);
+  if (h.minZ > a.minZ) out.push({ minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: h.minZ });
+  if (h.maxZ < a.maxZ) out.push({ minX: a.minX, maxX: a.maxX, minZ: h.maxZ, maxZ: a.maxZ });
+  if (h.minX > a.minX) out.push({ minX: a.minX, maxX: h.minX, minZ, maxZ });
+  if (h.maxX < a.maxX) out.push({ minX: h.maxX, maxX: a.maxX, minZ, maxZ });
+  return out.filter((r) => r.maxX - r.minX > 0.05 && r.maxZ - r.minZ > 0.05);
+}
+
+const DECK_CUTOUTS = new Map<string, Rect[]>();
+/** Stairwell / building openings for a deck (cached). */
+export function deckCutouts(d: WalkableDeck): Rect[] {
+  let holes = DECK_CUTOUTS.get(d.id);
+  if (!holes) {
+    holes = computeDeckCutouts(d);
+    DECK_CUTOUTS.set(d.id, holes);
+  }
+  return holes;
+}
+
+/**
+ * The solid rectangular pieces of a deck slab after its openings are cut out (what gets rendered).
+ * Round stairwells are cut as their bounding square here; render `deckRoundRings` to fill the corners.
+ */
+export function deckPieces(d: WalkableDeck): Rect[] {
+  let pieces: Rect[] = [{ minX: d.minX, maxX: d.maxX, minZ: d.minZ, maxZ: d.maxZ }];
+  for (const h of deckCutouts(d)) pieces = pieces.flatMap((p) => subtractRect(p, h));
+  return pieces;
+}
+
+/** Round stairwell openings in a deck whose square corners should be rendered as a ring slab. */
+export function deckRoundRings(d: WalkableDeck): Array<{ cx: number; cz: number; r: number; half: number }> {
+  return deckCutouts(d)
+    .filter((h) => h.round)
+    .map((h) => ({ cx: h.round!.cx, cz: h.round!.cz, r: h.round!.r, half: (h.maxX - h.minX) * 0.5 }));
+}
+
+/** True when (x, z) is on the deck's solid slab (inside its rect and outside every stairwell/core opening). */
+export function insideDeck(d: WalkableDeck, x: number, z: number): boolean {
+  if (x < d.minX || x > d.maxX || z < d.minZ || z > d.maxZ) return false;
+  for (const h of deckCutouts(d)) {
+    if (h.round) {
+      if (Math.hypot(x - h.round.cx, z - h.round.cz) < h.round.r) return false;
+    } else if (x > h.minX && x < h.maxX && z > h.minZ && z < h.maxZ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function stationHeight(x: number, z: number, fromY?: number): number {
   const base = groundHeight(x, z);
   if (fromY === undefined) return base;
@@ -425,7 +583,9 @@ export function stationHeight(x: number, z: number, fromY?: number): number {
 
   // Wide linear staircases with generous 0.40 m lateral capture cushion
   const PAD = 0.4;
-  for (const s of LINEAR_STAIRS) {
+  const idx = spatialIndex();
+  for (const si of gridQuery(idx.stairs, x, z)) {
+    const s = LINEAR_STAIRS[si];
     if (x >= s.minX - PAD && x <= s.maxX + PAD && z >= s.minZ - PAD && z <= s.maxZ + PAD) {
       const coord = s.axis === 'x' ? x : z;
       const t = Math.max(0, Math.min(1, (coord - s.startCoord) / (s.endCoord - s.startCoord)));
@@ -437,7 +597,8 @@ export function stationHeight(x: number, z: number, fromY?: number): number {
   }
 
   // 3 Monumental Walkable Spiral Staircases
-  for (const sp of SPIRAL_STAIRS) {
+  for (const spi of gridQuery(idx.spirals, x, z)) {
+    const sp = SPIRAL_STAIRS[spi];
     const sy = sampleSpiralStairHeight(sp, x, z, fromY, reachY);
     if (sy > best) {
       best = sy;
@@ -445,15 +606,28 @@ export function stationHeight(x: number, z: number, fromY?: number): number {
   }
 
   // Stacked walkable decks, balconies, transit platforms & sky terraces
-  for (const d of WALKABLE_DECKS) {
-    if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) {
-      if (d.topY <= reachY && d.topY > best) {
-        best = d.topY;
-      }
+  for (const di of gridQuery(idx.decks, x, z)) {
+    const d = WALKABLE_DECKS[di];
+    if (d.topY <= reachY && d.topY > best && insideDeck(d, x, z)) {
+      best = d.topY;
     }
   }
 
+  // Moving subway / El / streetcar floors the player can step onto and ride.
+  const ride = rideableFloorHeight(x, z, reachY);
+  if (ride > best) best = ride;
+
   return best > -Infinity ? best : NO_GROUND;
+}
+
+/** True when a body (feet at y, given radius/height) at (x, z) would overlap any solid obstacle. */
+export function bodyHitsSolid(x: number, y: number, z: number, radius = 0.3, height = 1.7): boolean {
+  for (const bi of gridQuery(spatialIndex().solids, x, z)) {
+    const b = SOLID_OBSTACLES[bi];
+    if (y + height <= b.minY + 0.1 || y >= b.maxY - 0.1) continue;
+    if (x > b.minX - radius && x < b.maxX + radius && z > b.minZ - radius && z < b.maxZ + radius) return true;
+  }
+  return false;
 }
 
 /**
@@ -462,13 +636,16 @@ export function stationHeight(x: number, z: number, fromY?: number): number {
  */
 export function createHopperCollider(): RoomCollider {
   return {
-    move(_from: Readonly<Vec3Tuple>, to: Readonly<Vec3Tuple>, radius: number, height: number): [number, number] {
-      let x = to[0];
-      let z = to[2];
+    move(from: Readonly<Vec3Tuple>, to: Readonly<Vec3Tuple>, radius: number, height: number): [number, number] {
+      // Riding a subway / El car or streetcar: the floor under the feet carries the player along.
+      const [carryX, carryZ] = consumeCarry(from[0], from[1], from[2]);
+      let x = to[0] + carryX;
+      let z = to[2] + carryZ;
       const footY = to[1];
       const headY = footY + height;
 
-      for (const box of SOLID_OBSTACLES) {
+      for (const bi of gridQuery(spatialIndex().solids, x, z)) {
+        const box = SOLID_OBSTACLES[bi];
         if (headY <= box.minY + 0.1 || footY >= box.maxY - 0.1) continue;
         const minX = box.minX - radius;
         const maxX = box.maxX + radius;
@@ -610,8 +787,8 @@ export const WOVEN_THREAD_PATH: ReadonlyArray<ThreadWaypoint> = [
     pageNumber: 11,
     chapterTitle: 'Chapter XI · The Grand Hotel Brass Helix',
     district: 'Art Deco Brass Helix (37.0 m)',
-    pos: [14.2, 38.5, -2.0],
-    lookAt: [18.0, 44.0, -2.0],
+    pos: [HELIX.cx - 8.5, 38.5, HELIX.cz + 3.0],
+    lookAt: [HELIX.cx, 44.0, HELIX.cz],
     prose: 'Brushed brass balusters wind skyward through a sandstone atrium, lifting travelers past the mid-sky steel viaduct toward salt wind.',
     paintingRef: 'Hotel Lobby (1943)',
   },
@@ -712,6 +889,15 @@ export function sampleWovenThreadPose(tNormalized: number): {
 
   return { position, lookAt, waypointIndex: idx, segmentT: localT };
 }
+
+/** A point on the Helix's walking line at ~36 m (where the hotel bell sits; also a good story target). */
+export const HELIX_BELL: Vec3Tuple = (() => {
+  const y = 36.0;
+  const f = (y - SIDEWALK_Y) / (SEA_ROOMS_Y - SIDEWALK_Y);
+  const ang = Math.PI + f * 10 * Math.PI * 2;
+  const r = (HELIX.innerR + HELIX.outerR) / 2;
+  return [HELIX.cx + Math.cos(ang) * r, y, HELIX.cz + Math.sin(ang) * r];
+})();
 
 /** 18 Hidden Edward Hopper Secrets scattered across street, subway, spirals, balconies & sky-terraces. */
 export interface HopperSecret {
@@ -856,9 +1042,9 @@ export const HOPPER_SECRETS: ReadonlyArray<HopperSecret> = [
     name: 'Art Deco Brass Desk Bell',
     location: 'Mid-ascent landing of the Grand Hotel Helix',
     lore: 'Rings a soft major-ninth chord that lingers in the sandstone shaft.',
-    x: 14.5,
-    y: 36.5,
-    z: -2.0,
+    x: HELIX_BELL[0],
+    y: HELIX_BELL[1],
+    z: HELIX_BELL[2],
   },
   {
     id: 'secret-sea-glass',
@@ -891,6 +1077,19 @@ export const HOPPER_SECRETS: ReadonlyArray<HopperSecret> = [
 
 /** Returns a human-readable Hopper district name based on player position. */
 export function getDistrictName(x: number, y: number, z: number): string {
+  const bld = districtBuildingAt(x, z);
+  if (bld && y > -6) {
+    if (y < -1.8) return `${bld.name} · Cellar`;
+    let floor = 0;
+    for (let i = 0; i < bld.levels.length; i++) if (y >= bld.levels[i] - 1.0) floor = i;
+    return floor >= bld.floors ? `${bld.name} · Roof` : `${bld.name} · Floor ${floor + 1}`;
+  }
+  if (Math.abs(x) > 64 || Math.abs(z) > 40) {
+    if (y < -1.8) return Math.abs(z + 18.5) < 8 ? 'IND Subway Tube' : 'Tiled Passage';
+    if (y >= 13 && y < 22 && Math.abs(x) > 95 && Math.abs(x) < 130) return 'Elevated El Station';
+    if (y > 3) return 'Skybridges over the Avenues';
+    return Math.max(Math.abs(x), Math.abs(z)) > 200 ? 'Outer Manhattan Blocks' : 'Greenwich Village Streets';
+  }
   if (y < -6.4) return 'Sub-2 Steam & Coal Boiler Vault';
   if (y < -1.8) return 'Sub-1 IND Subway · 8th St Village';
   if (y >= 152) return 'Cape Cod Lighthouse Belvedere';

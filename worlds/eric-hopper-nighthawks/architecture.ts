@@ -1,8 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
-  AVENUE_HALF_WIDTH,
-  CROSS_ROAD_HALF_WIDTH,
   EL_TRAIN_Y,
   FLOOR_2_Y,
   FLOOR_3_Y,
@@ -17,8 +15,25 @@ import {
   SUB_1_Y,
   SUB_2_Y,
   UPPER_EXPRESS_Y,
+  UNDERGROUND_OPENINGS,
   WALKABLE_DECKS,
+  deckPieces,
+  deckRoundRings,
+  type LinearStair,
+  type WalkableDeck,
 } from './terrain';
+import {
+  AVENUES_X,
+  CITY_HALF,
+  DISTRICT,
+  STREETS_Z,
+  avenueHalfWidth,
+  cityBlocks,
+  streetHalfWidth,
+  subtractRects,
+  type DistrictMat,
+  type KitKind,
+} from './district';
 import {
   createCoastalSeaMaterial,
   createHopperLightShaftMaterial,
@@ -29,6 +44,211 @@ import {
   type SampledHopperLight,
 } from './shaders';
 import { instanceModel, placeModel, trs, type HopperKit } from './models';
+
+// -----------------------------------------------------------------------------------------------------
+// Static box batching: thousands of axis-aligned boxes merged into one geometry per material. The typed
+// arrays are built once per module (the layout is fixed) and re-wrapped in fresh BufferGeometry per mount.
+// -----------------------------------------------------------------------------------------------------
+interface BoxSpec {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  tint?: number;
+}
+interface BoxArrays {
+  position: Float32Array;
+  normal: Float32Array;
+  uv: Float32Array;
+  color: Float32Array | null;
+  index: Uint32Array | Uint16Array;
+  count: number;
+}
+const BOX_ARRAY_CACHE = new Map<string, BoxArrays>();
+const FACE_DEFS: ReadonlyArray<{ n: [number, number, number]; c: Array<[number, number, number]> }> = [
+  { n: [1, 0, 0], c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]] },
+  { n: [-1, 0, 0], c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]] },
+  { n: [0, 1, 0], c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]] },
+  { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
+  { n: [0, 0, 1], c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
+  { n: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]] },
+];
+function boxArrays(key: string, list: ReadonlyArray<BoxSpec>, withColor: boolean, uvScale = 3): BoxArrays {
+  const cached = BOX_ARRAY_CACHE.get(key);
+  if (cached) return cached;
+  const vCount = list.length * 24;
+  const position = new Float32Array(vCount * 3);
+  const normal = new Float32Array(vCount * 3);
+  const uv = new Float32Array(vCount * 2);
+  const color = withColor ? new Float32Array(vCount * 3) : null;
+  const index = vCount > 65535 ? new Uint32Array(list.length * 36) : new Uint16Array(list.length * 36);
+  const tmp = new THREE.Color();
+  let v = 0;
+  let ii = 0;
+  for (const b of list) {
+    const lo = [b.minX, b.minY, b.minZ];
+    const hi = [b.maxX, b.maxY, b.maxZ];
+    if (color) tmp.set(b.tint ?? 0xffffff).convertSRGBToLinear();
+    for (const f of FACE_DEFS) {
+      const base = v;
+      for (const c of f.c) {
+        const x = c[0] ? hi[0] : lo[0];
+        const y = c[1] ? hi[1] : lo[1];
+        const z = c[2] ? hi[2] : lo[2];
+        position[v * 3] = x;
+        position[v * 3 + 1] = y;
+        position[v * 3 + 2] = z;
+        normal[v * 3] = f.n[0];
+        normal[v * 3 + 1] = f.n[1];
+        normal[v * 3 + 2] = f.n[2];
+        // World-scaled UVs so brick / tile textures keep their size on every box.
+        const u = f.n[0] !== 0 ? z : x;
+        const w = f.n[1] !== 0 ? z : y;
+        uv[v * 2] = u / uvScale;
+        uv[v * 2 + 1] = w / uvScale;
+        if (color) {
+          color[v * 3] = tmp.r;
+          color[v * 3 + 1] = tmp.g;
+          color[v * 3 + 2] = tmp.b;
+        }
+        v++;
+      }
+      index[ii++] = base;
+      index[ii++] = base + 1;
+      index[ii++] = base + 2;
+      index[ii++] = base;
+      index[ii++] = base + 2;
+      index[ii++] = base + 3;
+    }
+  }
+  const out: BoxArrays = { position, normal, uv, color, index, count: list.length };
+  BOX_ARRAY_CACHE.set(key, out);
+  return out;
+}
+function boxGeometry(a: BoxArrays): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(a.position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(a.normal, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(a.uv, 2));
+  if (a.color) g.setAttribute('color', new THREE.BufferAttribute(a.color, 3));
+  g.setIndex(new THREE.BufferAttribute(a.index, 1));
+  g.computeBoundingSphere();
+  g.computeBoundingBox();
+  return g;
+}
+
+/** Surface look of a deck (district decks carry a style; hand-built ones pick by height / id). */
+type DeckLook = 'paving' | 'roofTar' | 'ironDeck' | 'planks' | 'cedar' | 'deco' | 'oakFloor' | 'tileFloor' | 'track' | 'cellar' | 'subway' | 'vault' | 'indoorStone';
+const INDOOR_HAND_DECKS = new Set(['2f-chop-suey-floor', '2f-ny-movie-balcony', '2f-early-sunday-gallery']);
+export function deckLook(d: WalkableDeck): DeckLook {
+  switch (d.style) {
+    case 'oak':
+      return 'oakFloor';
+    case 'planks':
+      return 'planks';
+    case 'roof':
+      return 'roofTar';
+    case 'iron':
+      return 'ironDeck';
+    case 'tile':
+      return 'tileFloor';
+    case 'track':
+      return 'track';
+    case 'concrete':
+      return 'cellar';
+    default:
+      break;
+  }
+  if (d.topY < -5) return 'vault';
+  if (d.topY < 0) return 'subway';
+  if (INDOOR_HAND_DECKS.has(d.id)) return 'indoorStone';
+  if (d.topY >= LIGHTHOUSE_Y - 1) return 'cedar';
+  if (d.topY >= PENTHOUSE_Y - 1) return 'deco';
+  if (d.topY >= SEA_ROOMS_Y - 1) return 'cedar';
+  if (d.topY >= EL_TRAIN_Y - 1) return 'planks';
+  return 'paving';
+}
+/** Decks open to the sky (rain wets them). */
+export const OUTDOOR_DECK_LOOKS: ReadonlySet<DeckLook> = new Set(['paving', 'roofTar', 'ironDeck', 'planks', 'cedar', 'deco']);
+export function stairLook(s: LinearStair): 'stoneOut' | 'stoneIn' | 'oak' | 'iron' {
+  if (s.style === 'iron') return 'iron';
+  if (s.style === 'oak') return 'oak';
+  if (s.id === 'ny-movie-balcony-stair' || Math.max(s.startY, s.endY) <= 0) return 'stoneIn';
+  return 'stoneOut';
+}
+
+function groundBatches(): { roads: BoxArrays; walks: BoxArrays } {
+  const roads: BoxSpec[] = [];
+  const walks: BoxSpec[] = [];
+  if (!BOX_ARRAY_CACHE.has('ground:roads')) {
+    for (const a of AVENUES_X) {
+      const hw = avenueHalfWidth(a);
+      roads.push({ minX: a - hw, maxX: a + hw, minY: -0.4, maxY: 0, minZ: -CITY_HALF, maxZ: CITY_HALF });
+    }
+    for (const z of STREETS_Z) {
+      const hw = streetHalfWidth(z);
+      roads.push({ minX: -CITY_HALF, maxX: CITY_HALF, minY: -0.4, maxY: 0, minZ: z - hw, maxZ: z + hw });
+    }
+    for (const blk of cityBlocks()) {
+      const holes = UNDERGROUND_OPENINGS.filter((o) => o.minX < blk.maxX && o.maxX > blk.minX && o.minZ < blk.maxZ && o.maxZ > blk.minZ);
+      for (const r of subtractRects(blk, holes)) walks.push({ ...r, minY: SIDEWALK_Y - 0.54, maxY: SIDEWALK_Y });
+    }
+  }
+  return { roads: boxArrays('ground:roads', roads, false, 4), walks: boxArrays('ground:sidewalks', walks, false, 4) };
+}
+
+let DECK_BATCHES: Map<DeckLook, BoxArrays> | null = null;
+function deckBatches(): Map<DeckLook, BoxArrays> {
+  if (DECK_BATCHES) return DECK_BATCHES;
+  const byLook = new Map<DeckLook, BoxSpec[]>();
+  for (const d of WALKABLE_DECKS) {
+    const look = deckLook(d);
+    let arr = byLook.get(look);
+    if (!arr) byLook.set(look, (arr = []));
+    for (const r of deckPieces(d)) arr.push({ minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ, minY: d.topY - 0.36, maxY: d.topY });
+  }
+  const out = new Map<DeckLook, BoxArrays>();
+  for (const [look, list] of byLook) out.set(look, boxArrays(`decks:${look}`, list, false, 3));
+  DECK_BATCHES = out;
+  return out;
+}
+
+const TINTED_DISTRICT_MATS: ReadonlyArray<DistrictMat> = ['wall', 'plaster', 'oak', 'wood', 'fabric', 'tile', 'glow', 'glass', 'granite'];
+let DISTRICT_BATCHES: Map<DistrictMat, BoxArrays> | null = null;
+function districtBatches(): Map<DistrictMat, BoxArrays> {
+  if (DISTRICT_BATCHES) return DISTRICT_BATCHES;
+  const byMat = new Map<DistrictMat, BoxSpec[]>();
+  for (const b of DISTRICT.boxes) {
+    let arr = byMat.get(b.mat);
+    if (!arr) byMat.set(b.mat, (arr = []));
+    arr.push(b);
+  }
+  const out = new Map<DistrictMat, BoxArrays>();
+  for (const [mat, list] of byMat) out.set(mat, boxArrays(`district:${mat}`, list, TINTED_DISTRICT_MATS.includes(mat), mat === 'tile' ? 1.2 : 3));
+  DISTRICT_BATCHES = out;
+  return out;
+}
+
+/**
+ * Precompute (once per page) the deck cut-outs and the merged geometry arrays the architecture needs, in
+ * small slices. Call `await prewarmHopperArchitecture(ctx.breathe)` before `buildHopperArchitecture` so the
+ * synchronous build only wraps cached arrays (~80 ms of first-mount work becomes a few ms).
+ */
+export async function prewarmHopperArchitecture(breathe: () => Promise<void>): Promise<void> {
+  let n = 0;
+  for (const d of WALKABLE_DECKS) {
+    deckPieces(d);
+    if (++n % 12 === 0) await breathe();
+  }
+  groundBatches();
+  await breathe();
+  deckBatches();
+  await breathe();
+  districtBatches();
+  await breathe();
+}
 
 export interface ResourceBag {
   geometries: THREE.BufferGeometry[];
@@ -70,6 +290,8 @@ export interface HopperArchitectureHandles {
   hemiLight: THREE.HemisphereLight;
   dirLight: THREE.DirectionalLight;
   emissiveLampMaterials: THREE.MeshStandardNodeMaterial[];
+  /** Materials of outdoor horizontal surfaces open to the sky (sidewalks, plazas, roofs, bridges, outdoor decks & stair treads). */
+  wetSurfaceMaterials: THREE.MeshStandardNodeMaterial[];
   updateLighting: (
     sampled: SampledHopperLight,
     playerPos: THREE.Vector3 | null,
@@ -145,7 +367,6 @@ export function buildHopperArchitecture(
 
   // Shared core materials (kept deliberately compact to minimize shader permutations & draw calls)
   const matAsphalt = bag.trackMat(createWetAsphaltMaterial(shaderUniforms));
-  const matSidewalk = makeMat(bag, { color: '#6b675e', roughness: 0.88, metalness: 0.05 });
   const matBrick = makeMat(bag, { color: '#c97a5b', map: textures.brick, roughness: 0.86 });
   const matTerracotta = makeMat(bag, { color: '#a84f37', roughness: 0.82 });
   const matOchre = makeMat(bag, { color: '#c48b48', roughness: 0.80 });
@@ -159,10 +380,39 @@ export function buildHopperArchitecture(
   const matWhitePlaster = makeMat(bag, { color: '#ece7da', roughness: 0.85 });
   const matCeladon = makeMat(bag, { color: '#8ab09d', roughness: 0.72 });
   const matWarmOak = makeMat(bag, { color: '#b4824d', roughness: 0.66 });
-  const matCedar = makeMat(bag, { color: '#9c7858', roughness: 0.80 });
   const matSubwayTile = makeMat(bag, { color: '#d7dcd2', map: textures.subwayTile, roughness: 0.42 });
   const matPineDark = makeMat(bag, { color: '#11211b', roughness: 0.92 });
   const matSilhouette = makeMat(bag, { color: '#191d24', roughness: 0.86 });
+
+  // Outdoor walking surfaces (kept separate from interior floors so rain.ts can wet only the outdoors)
+  const matPaving = makeMat(bag, { color: '#6b675e', roughness: 0.88, metalness: 0.05 });
+  const matRoofTar = makeMat(bag, { color: '#3d3833', roughness: 0.9, metalness: 0.04 });
+  const matIronDeck = makeMat(bag, { color: '#2c3532', roughness: 0.6, metalness: 0.45 });
+  const matPlanks = makeMat(bag, { color: '#a87a4c', roughness: 0.7 });
+  const matCedarOut = makeMat(bag, { color: '#9c7858', roughness: 0.8 });
+  const matDecoOut = makeMat(bag, { color: '#d4c6ab', map: textures.artDecoStone, roughness: 0.72 });
+  const wetSurfaceMaterials: THREE.MeshStandardNodeMaterial[] = [matPaving, matRoofTar, matIronDeck, matPlanks, matCedarOut, matDecoOut];
+  // Interior / underground floors
+  const matOakFloor = makeMat(bag, { color: '#a8784a', roughness: 0.62 });
+  const matTileFloor = makeMat(bag, { color: '#cfcfc4', map: textures.subwayTile, roughness: 0.5 });
+  const matTrackBed = makeMat(bag, { color: '#2a2724', roughness: 0.95 });
+  const matCellar = makeMat(bag, { color: '#5e5850', roughness: 0.9 });
+  const matSubwayFloor = makeMat(bag, { color: '#6b675e', roughness: 0.88, metalness: 0.05 });
+  const deckMaterial: Record<DeckLook, THREE.Material> = {
+    paving: matPaving,
+    roofTar: matRoofTar,
+    ironDeck: matIronDeck,
+    planks: matPlanks,
+    cedar: matCedarOut,
+    deco: matDecoOut,
+    oakFloor: matOakFloor,
+    tileFloor: matTileFloor,
+    track: matTrackBed,
+    cellar: matCellar,
+    subway: matSubwayFloor,
+    vault: matBrick,
+    indoorStone: matSubwayFloor,
+  };
 
   const emissiveLampMaterials: THREE.MeshStandardNodeMaterial[] = [];
   const makeGlowMat = (color: string, emissive: string, intensity: number) => {
@@ -193,25 +443,30 @@ export function buildHopperArchitecture(
 
   // 1. PAINTERLY HOPPER SKY DOME + ATLANTIC COASTAL SEA HORIZON (visible from Rooms by the Sea & Lighthouse!)
   const skyDome = new THREE.Mesh(
-    bag.trackGeo(new THREE.SphereGeometry(420, 32, 20)),
+    bag.trackGeo(new THREE.SphereGeometry(185, 32, 20)),
     bag.trackMat(createHopperSkyMaterial(shaderUniforms)),
   );
   skyDome.name = 'hopper-sky-dome';
+  // The dome follows the viewer (inside every camera far plane) and draws first without depth, so the
+  // 700 m city never pokes through it.
+  skyDome.renderOrder = -100;
+  skyDome.frustumCulled = false;
   addMesh(skyDome);
 
   // Shimmering Atlantic sea stretching East (+X) from Rooms by the Sea threshold (Y = 57.55 m)
   const coastalSea = new THREE.Mesh(
-    bag.trackGeo(new THREE.PlaneGeometry(420, 540, 1, 1)),
+    bag.trackGeo(new THREE.PlaneGeometry(760, 1500, 1, 1)),
     bag.trackMat(createCoastalSeaMaterial(shaderUniforms)),
   );
   coastalSea.rotation.x = -Math.PI / 2;
-  coastalSea.position.set(228, SEA_ROOMS_Y - 0.45, -10);
+  // A dream-sea at the height of Rooms by the Sea: the eastern city's low roofs sink under it, its towers rise through.
+  coastalSea.position.set(420, SEA_ROOMS_Y - 0.45, 0);
   coastalSea.name = 'hopper-coastal-sea';
   addMesh(coastalSea);
 
   // Lower harbor water apron far beneath the outer island edges (Y = -20 m)
   const harborSea = new THREE.Mesh(
-    bag.trackGeo(new THREE.PlaneGeometry(620, 620, 1, 1)),
+    bag.trackGeo(new THREE.PlaneGeometry(2400, 2400, 1, 1)),
     bag.trackMat(createCoastalSeaMaterial(shaderUniforms)),
   );
   harborSea.rotation.x = -Math.PI / 2;
@@ -235,29 +490,17 @@ export function buildHopperArchitecture(
     return m;
   };
 
-  // Unobstructed North-South Greenwich Avenue (|X| <= 4.5, Z in [-54, +54], top at Y = 0)
-  addBox(AVENUE_HALF_WIDTH * 2, 0.4, 108, 0, -0.2, 0, matAsphalt);
-  // Perpendicular East-West 14th Street Boulevard (|Z| <= 5.6, X in [-54, +54], top at Y = 0)
-  addBox(49.5, 0.4, CROSS_ROAD_HALF_WIDTH * 2, -29.25, -0.2, 0, matAsphalt);
-  addBox(49.5, 0.4, CROSS_ROAD_HALF_WIDTH * 2, 29.25, -0.2, 0, matAsphalt);
-
-  // Four corner sidewalk slabs (top at Y = +0.14 m) neatly leaving the 3 underground openings clear!
-  // NW Quadrant (Nighthawks Diner, no underground cutout): X [-54..-4.5], Z [-54..-5.6]
-  addBox(49.5, 0.54, 48.4, -29.25, SIDEWALK_Y - 0.27, -29.8, matSidewalk);
-  // SE Quadrant (Early Sunday Morning, no underground cutout): X [4.5..54], Z [5.6..54]
-  addBox(49.5, 0.54, 48.4, 29.25, SIDEWALK_Y - 0.27, 29.8, matSidewalk);
-
-  // SW Quadrant (leaves sw-ind-stair [-13.2..-5.6, 5.8..8.6] & well-spiral-shaft [-14.5..-5.9, 18.7..27.3] OPEN!)
-  addBox(39.5, 0.54, 48.4, -34.25, SIDEWALK_Y - 0.27, 29.8, matSidewalk); // West of -14.5
-  addBox(10.0, 0.54, 10.1, -9.5, SIDEWALK_Y - 0.27, 13.65, matSidewalk); // Between stair & well-spiral (Z 8.6..18.7)
-  addBox(10.0, 0.54, 26.7, -9.5, SIDEWALK_Y - 0.27, 40.65, matSidewalk); // South of well-spiral (Z 27.3..54)
-  addBox(1.4, 0.54, 18.7, -5.2, SIDEWALK_Y - 0.27, 17.95, matSidewalk); // Curb strip X -5.9..-4.5
-
-  // NE Quadrant (leaves ne-ind-stair [5.6..13.2, -24.4..-21.4] OPEN!)
-  addBox(40.8, 0.54, 48.4, 33.6, SIDEWALK_Y - 0.27, -29.8, matSidewalk); // East of 13.2
-  addBox(8.7, 0.54, 15.8, 8.85, SIDEWALK_Y - 0.27, -13.5, matSidewalk); // South of NE stair (Z -21.4..-5.6)
-  addBox(8.7, 0.54, 29.6, 8.85, SIDEWALK_Y - 0.27, -39.2, matSidewalk); // North of NE stair (Z -54..-24.4)
-  addBox(1.1, 0.54, 3.0, 5.05, SIDEWALK_Y - 0.27, -22.9, matSidewalk); // Curb strip X 4.5..5.6
+  // The whole street plate: every avenue & cross street (wet asphalt, top Y = 0) and every block's sidewalk
+  // (top Y = +0.14) with stairwells, cellar stairs and station entrances cut out. One mesh per material.
+  {
+    const ground = groundBatches();
+    const roadMesh = new THREE.Mesh(bag.trackGeo(boxGeometry(ground.roads)), matAsphalt);
+    roadMesh.name = 'hopper-roads';
+    addMesh(roadMesh);
+    const walkMesh = new THREE.Mesh(bag.trackGeo(boxGeometry(ground.walks)), matPaving);
+    walkMesh.name = 'hopper-sidewalks';
+    addMesh(walkMesh);
+  }
 
   // 3. ICONIC HERO LANDMARKS (all distinctly Edward Hopper!)
 
@@ -314,16 +557,29 @@ export function buildHopperArchitecture(
     }
   } else {
     addMesh(placeModel(M.diner, 'model-nighthawks-diner'), dinerGroup);
+    // Stools (tools/build_hopper_landmarks.py, "stools along the outside of the counter"): 8 stools on the
+    // path rounded_L(-12.6, -9.27, -8.87, -14.2, 1.58). South run at z = -9.27 (customers face -Z, the
+    // counter), the prow arc, then the east run at x = -8.87 (customers face -X). Rotation about Y by
+    // theta maps the figures' +X facing to (cos, 0, -sin). Seated origin = floor under the stool centre.
+    //   stool 1 (-11.06, -9.27)  lone man, back to the street    theta = pi/2   (faces -Z)
+    //   stool 4 (-8.90, -10.58)  woman in red, on the prow arc    theta = 2.97   (faces the counter)
+    //   stool 5 (-8.87, -11.52)  her companion in the fedora     theta = pi     (faces -X)
+    // The counterman stands in the well behind the counter (between it and the back bar at x = -12),
+    // turned toward the couple.
     addMesh(
-      instanceModel(M.counterman, [trs(-11.4, SIDEWALK_Y, -10.8, 0)], 'diner-counterman').group,
+      instanceModel(M.counterman, [trs(-10.75, SIDEWALK_Y, -11.15, -0.32)], 'diner-counterman').group,
       dinerGroup,
     );
     addMesh(
-      instanceModel(M.manFedoraSeated, [trs(-9.8, SIDEWALK_Y, -8.9, Math.PI / 2), trs(-7.5, SIDEWALK_Y, -11.4, Math.PI)], 'diner-men').group,
+      instanceModel(
+        M.manFedoraSeated,
+        [trs(-11.06, SIDEWALK_Y, -9.27, Math.PI / 2), trs(-8.87, SIDEWALK_Y, -11.52, Math.PI)],
+        'diner-men',
+      ).group,
       dinerGroup,
     );
     addMesh(
-      instanceModel(M.womanRedSeated, [trs(-8.8, SIDEWALK_Y, -8.9, Math.PI / 2)], 'diner-woman').group,
+      instanceModel(M.womanRedSeated, [trs(-8.896, SIDEWALK_Y, -10.582, 2.97)], 'diner-woman').group,
       dinerGroup,
     );
   }
@@ -468,10 +724,12 @@ export function buildHopperArchitecture(
     addMesh(placeModel(M.gasStation, 'model-gas-station'), gasGroup);
     // Dark wall of coastal pines right behind Gas (iconic Hopper contrast!)
     const pines: THREE.Matrix4[] = [];
-    for (let i = 0; i < 16; i++) {
+    // (kept off the 14th Street roadway, which starts at z = -5.6)
+    for (let i = 0; i < 12; i++) {
       const s = 0.8 + ((i * 7) % 5) * 0.1;
-      pines.push(trs(17.6 + (i % 2) * 2.3 + ((i * 3) % 4) * 0.35, SIDEWALK_Y, -23.0 + i * 1.5, i * 0.7, s));
+      pines.push(trs(17.6 + (i % 2) * 2.3 + ((i * 3) % 4) * 0.35, SIDEWALK_Y, -23.0 + i * 1.45, i * 0.7, s));
     }
+    for (const p of DISTRICT.pines) pines.push(trs(p.x, SIDEWALK_Y, p.z, p.yaw, p.s));
     addMesh(instanceModel(M.pine, pines, 'gas-pines').group, gasGroup);
   }
 
@@ -505,13 +763,19 @@ export function buildHopperArchitecture(
   const viaductGroup = new THREE.Group();
   viaductGroup.name = 'landmark-elevated-viaducts';
   root.add(viaductGroup);
-  // Main El-Train iron deck girders spanning East-West along Z = -2.0 m
-  addBox(260, 0.9, 4.4, 0, EL_TRAIN_Y - 0.55, -2.0, matElGreenIron, viaductGroup);
-  // Wrought-iron shelter canopy over El-Train station platform
-  addBox(16.0, 0.25, 6.2, 14.5, EL_TRAIN_Y + 3.6, -2.0, matElGreenIron, viaductGroup);
-  // Instanced trestle legs supporting the 16 m El-Train (strictly clear of Greenwich Ave |X| <= 6.2!)
+  // Main El-Train iron deck girders spanning East-West along Z = -2.0 m, the whole width of the island
+  const VIADUCT_LEN = CITY_HALF * 2;
+  addBox(VIADUCT_LEN, 0.9, 4.4, 0, EL_TRAIN_Y - 0.55, -2.0, matElGreenIron, viaductGroup);
+  // Wrought-iron shelter canopy over the 14th Street El platform, south of the track so cars pass clear
+  addBox(16.0, 0.25, 3.2, 14.5, EL_TRAIN_Y + 3.6, -6.0, matElGreenIron, viaductGroup);
+  // Instanced trestle legs every 28 m (kept off Greenwich Ave, the avenues and the skybridges over 14th St)
+  const trestleX: number[] = [];
+  for (let x = -336; x <= 336; x += 28) {
+    if (AVENUES_X.some((a) => Math.abs(x - a) < avenueHalfWidth(a) + 1.5)) continue;
+    if (DISTRICT.decks.some((d) => d.id.startsWith('bridge-') && d.minZ < 0 && d.maxZ > -4 && x > d.minX - 1.5 && x < d.maxX + 1.5)) continue;
+    trestleX.push(x);
+  }
   const trestleGeo = bag.trackGeo(new THREE.BoxGeometry(0.75, EL_TRAIN_Y, 0.75));
-  const trestleX = [-54, -40, -26, -12, 10, 24, 38, 52];
   const trestles = new THREE.InstancedMesh(trestleGeo, matElGreenIron, trestleX.length * 2);
   let ti = 0;
   for (const tx of trestleX) {
@@ -526,8 +790,8 @@ export function buildHopperArchitecture(
   trestles.instanceMatrix.needsUpdate = true;
   addMesh(trestles, viaductGroup);
   // Mid-Sky Steel Viaduct (48 m, Z = -28) & Upper Art Deco Express Viaduct (96 m, Z = +26)
-  addBox(260, 1.1, 5.4, 0, MID_VIADUCT_Y - 0.65, -28.0, matDarkIron, viaductGroup);
-  addBox(260, 1.2, 5.4, 0, UPPER_EXPRESS_Y - 0.7, 26.0, matArtDeco, viaductGroup);
+  addBox(VIADUCT_LEN, 1.1, 5.4, 0, MID_VIADUCT_Y - 0.65, -28.0, matDarkIron, viaductGroup);
+  addBox(VIADUCT_LEN, 1.2, 5.4, 0, UPPER_EXPRESS_Y - 0.7, 26.0, matArtDeco, viaductGroup);
 
   // 3H. ROOMS BY THE SEA COASTAL CHAMBER (Y = 58.0 m, X +6..+26, Z -15..+8)
   const seaRoomGroup = new THREE.Group();
@@ -608,59 +872,103 @@ export function buildHopperArchitecture(
   addBox(20.5, 1.05, 0.25, -17.2, LIGHTHOUSE_Y + 0.55, -13.9, matWhitePlaster, lightGroup);
   addBox(0.25, 1.05, 20.0, -6.9, LIGHTHOUSE_Y + 0.55, -24.0, matWhitePlaster, lightGroup);
 
-  // 4. ALL WALKABLE DECK SLABS (rendered cleanly from WALKABLE_DECKS so geometry === physics 1:1!)
-  const deckMatByElevation = (topY: number) => {
-    if (topY < -5) return matBrick;
-    if (topY < 0) return matSidewalk;
-    if (topY >= LIGHTHOUSE_Y - 1) return matCedar;
-    if (topY >= PENTHOUSE_Y - 1) return matArtDeco;
-    if (topY >= SEA_ROOMS_Y - 1) return matCedar;
-    if (topY >= EL_TRAIN_Y - 1) return matWarmOak;
-    return matSidewalk;
-  };
-  for (const d of WALKABLE_DECKS) {
-    const w = d.maxX - d.minX;
-    const len = d.maxZ - d.minZ;
-    const cx = (d.minX + d.maxX) * 0.5;
-    const cz = (d.minZ + d.maxZ) * 0.5;
-    addBox(w, 0.36, len, cx, d.topY - 0.18, cz, deckMatByElevation(d.topY));
+  // 4. ALL WALKABLE DECK SLABS (rendered from WALKABLE_DECKS so geometry === physics 1:1), merged per material.
+  // Stairwells and building cores are cut out of each slab so nothing pokes through it.
+  {
+    for (const [look, arrays] of deckBatches()) {
+      const mesh = new THREE.Mesh(bag.trackGeo(boxGeometry(arrays)), deckMaterial[look]);
+      mesh.name = `hopper-decks-${look}`;
+      addMesh(mesh);
+    }
+    for (const d of WALKABLE_DECKS) {
+      for (const ring of deckRoundRings(d)) {
+        const shape = new THREE.Shape();
+        shape.moveTo(-ring.half, -ring.half);
+        shape.lineTo(ring.half, -ring.half);
+        shape.lineTo(ring.half, ring.half);
+        shape.lineTo(-ring.half, ring.half);
+        shape.closePath();
+        const hole = new THREE.Path();
+        hole.absarc(0, 0, ring.r, 0, Math.PI * 2, true);
+        shape.holes.push(hole);
+        const geo = bag.trackGeo(new THREE.ExtrudeGeometry(shape, { depth: 0.36, bevelEnabled: false, curveSegments: 40 }));
+        geo.rotateX(Math.PI / 2); // extrude downward from the deck top
+        const m = new THREE.Mesh(geo, deckMaterial[deckLook(d)]);
+        m.position.set(ring.cx, d.topY, ring.cz);
+        addMesh(m);
+      }
+    }
   }
 
-  // 5. WIDE LINEAR STAIRCASES (GPU-Instanced treads & brass handrails across all 7 wide stairways!)
-  let totalLinearSteps = 0;
-  const linearStepCounts = LINEAR_STAIRS.map((s) => {
-    const count = Math.max(10, Math.round(Math.abs(s.endY - s.startY) * 4.5));
-    totalLinearSteps += count;
-    return count;
-  });
-  const linearTreadGeo = bag.trackGeo(new RoundedBoxGeometry(1, 0.22, 1, 2, 0.05));
-  const linearTreadsMesh = new THREE.InstancedMesh(linearTreadGeo, matSidewalk, totalLinearSteps);
-  linearTreadsMesh.name = 'hopper-linear-stair-treads';
-  let lIdx = 0;
-  LINEAR_STAIRS.forEach((s, si) => {
-    const count = linearStepCounts[si];
-    const w = s.maxX - s.minX;
-    const d = s.maxZ - s.minZ;
-    const cx = (s.minX + s.maxX) * 0.5;
-    const cz = (s.minZ + s.maxZ) * 0.5;
-    const stepLen = (s.axis === 'x' ? w : d) / count;
-    for (let k = 0; k < count; k++) {
-      const t = (k + 0.5) / count;
-      const coord = s.startCoord + (s.endCoord - s.startCoord) * t;
-      const y = s.startY + (s.endY - s.startY) * t - 0.11;
-      dummy.position.set(s.axis === 'x' ? coord : cx, y, s.axis === 'z' ? coord : cz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(
-        s.axis === 'x' ? stepLen * 1.15 : w,
-        1,
-        s.axis === 'z' ? stepLen * 1.15 : d,
-      );
-      dummy.updateMatrix();
-      linearTreadsMesh.setMatrixAt(lIdx++, dummy.matrix);
+  // 4B. THE GREATER CITY: enterable building shells, interiors, skybridges, tunnels, subway tube & stations
+  // (district.ts), one merged mesh per material.
+  {
+    const vc = { vertexColors: true } as const;
+    const districtMats: Record<DistrictMat, THREE.MeshStandardNodeMaterial> = {
+      wall: makeMat(bag, { color: '#ffffff', map: textures.brick, roughness: 0.86 }),
+      plaster: makeMat(bag, { color: '#ffffff', roughness: 0.88 }),
+      trim: makeMat(bag, { color: '#1f5a4b', roughness: 0.5, metalness: 0.15 }),
+      oak: makeMat(bag, { color: '#ffffff', roughness: 0.62 }),
+      wood: makeMat(bag, { color: '#ffffff', roughness: 0.55 }),
+      fabric: makeMat(bag, { color: '#ffffff', roughness: 0.95 }),
+      tile: makeMat(bag, { color: '#ffffff', map: textures.subwayTile, roughness: 0.38 }),
+      concrete: makeMat(bag, { color: '#8c877c', roughness: 0.92 }),
+      iron: makeMat(bag, { color: '#263b33', roughness: 0.58, metalness: 0.5 }),
+      glow: makeGlowMat('#ffe2a6', '#ffc56a', 1.35),
+      glass: makeMat(bag, { color: '#ffffff', roughness: 0.18, metalness: 0.35 }),
+      sun: matSunPatch,
+      granite: makeMat(bag, { color: '#ffffff', roughness: 0.9 }),
+    };
+    for (const k of TINTED_DISTRICT_MATS) districtMats[k].vertexColors = vc.vertexColors;
+    for (const [mat, arrays] of districtBatches()) {
+      const m = districtMats[mat];
+      const mesh = new THREE.Mesh(bag.trackGeo(boxGeometry(arrays)), m);
+      mesh.name = `hopper-district-${mat}`;
+      addMesh(mesh);
     }
-  });
-  linearTreadsMesh.instanceMatrix.needsUpdate = true;
-  addMesh(linearTreadsMesh);
+  }
+
+  // 5. LINEAR STAIRCASES (GPU-instanced treads, one InstancedMesh per tread look: outdoor stone, indoor stone,
+  // interior oak, iron fire escapes)
+  {
+    const looks = { stoneOut: matPaving, stoneIn: matSubwayFloor, oak: matOakFloor, iron: matIronDeck } as const;
+    const groups = new Map<keyof typeof looks, LinearStair[]>();
+    for (const s of LINEAR_STAIRS) {
+      const k = stairLook(s);
+      let arr = groups.get(k);
+      if (!arr) groups.set(k, (arr = []));
+      arr.push(s);
+    }
+    const linearTreadGeo = bag.trackGeo(new RoundedBoxGeometry(1, 0.22, 1, 2, 0.05));
+    for (const [k, list] of groups) {
+      const counts = list.map((s) => Math.max(10, Math.round(Math.abs(s.endY - s.startY) * 4.5)));
+      const total = counts.reduce((a, b) => a + b, 0);
+      const treads = new THREE.InstancedMesh(linearTreadGeo, looks[k], total);
+      treads.name = `hopper-linear-stair-treads-${k}`;
+      let lIdx = 0;
+      list.forEach((s, si) => {
+        const count = counts[si];
+        const w = s.maxX - s.minX;
+        const d = s.maxZ - s.minZ;
+        const cx = (s.minX + s.maxX) * 0.5;
+        const cz = (s.minZ + s.maxZ) * 0.5;
+        const stepLen = (s.axis === 'x' ? w : d) / count;
+        for (let k2 = 0; k2 < count; k2++) {
+          const t = (k2 + 0.5) / count;
+          const coord = s.startCoord + (s.endCoord - s.startCoord) * t;
+          const y = s.startY + (s.endY - s.startY) * t - 0.11;
+          dummy.position.set(s.axis === 'x' ? coord : cx, y, s.axis === 'z' ? coord : cz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(s.axis === 'x' ? stepLen * 1.15 : w, 1, s.axis === 'z' ? stepLen * 1.15 : d);
+          dummy.updateMatrix();
+          treads.setMatrixAt(lIdx++, dummy.matrix);
+        }
+      });
+      treads.instanceMatrix.needsUpdate = true;
+      treads.computeBoundingSphere();
+      addMesh(treads);
+    }
+  }
 
   // 6. 3 MONUMENTAL WALKABLE SPIRAL STAIRCASES (GPU-Instanced treads & outer brass/iron balusters!)
   let totalSpiralTreads = 0;
@@ -759,182 +1067,46 @@ export function buildHopperArchitecture(
     addMesh(rail);
   }
 
-  // 7. GPU-INSTANCED 1940s MANHATTAN MEGACITY SKYLINE (Brownstones, Art Deco Towers, Windows & Water Towers!)
-  let seed = 19420101;
-  const rand = (): number => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-
-  interface TowerSpec {
-    x: number;
-    z: number;
-    w: number;
-    d: number;
-    h: number;
-    deco: boolean;
-  }
-  const towers: TowerSpec[] = [];
-  // Generate 136 outer Manhattan brownstones & Art Deco skyscrapers keeping the central core,
-  // coastal East view (+X at Y >= 55 m), and both N-S / E-W corridors completely unobstructed!
-  const rings: ReadonlyArray<{ minR: number; maxR: number; count: number; minH: number; maxH: number }> = [
-    { minR: 32, maxR: 56, count: 44, minH: 18, maxH: 48 },
-    { minR: 58, maxR: 96, count: 52, minH: 34, maxH: 108 },
-    { minR: 98, maxR: 138, count: 40, minH: 52, maxH: 158 },
-  ];
-
-  for (const ring of rings) {
-    for (let i = 0; i < ring.count; i++) {
-      const angle = (i / ring.count) * Math.PI * 2 + (rand() - 0.5) * 0.14;
-      const radius = ring.minR + rand() * (ring.maxR - ring.minR);
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius;
-      // Keep Greenwich Avenue N-S portal sightline (|X| < 12) and 14th St boulevard (|Z| < 10) clear!
-      if (Math.abs(x) < 13 || Math.abs(z) < 10) continue;
-      // Keep East Atlantic sea vista open directly outside Rooms by the Sea (x > 26 & z in [-24, 16])!
-      if (x > 26 && z > -24 && z < 16) continue;
-      const w = 8 + rand() * 11;
-      const d = 8 + rand() * 11;
-      const h = ring.minH + rand() * (ring.maxH - ring.minH);
-      towers.push({ x, z, w, d, h, deco: h > 46 });
-    }
-  }
-
+  // 7. THE OUTER CITY: district.ts lays Blender kit pieces along every block frontage out to ±348 m (each one
+  // also a box collider). GPU-instanced: one InstancedMesh per material per kit piece, and the two common
+  // pieces split by quadrant so frustum culling drops the half of the city behind the camera.
   if (!M) {
     const towerGeo = bag.trackGeo(new THREE.BoxGeometry(1, 1, 1));
-    const towerMesh = new THREE.InstancedMesh(towerGeo, matBrick, towers.length);
+    const towerMesh = new THREE.InstancedMesh(towerGeo, matBrick, Math.max(1, DISTRICT.kit.length));
     towerMesh.name = 'hopper-skyline-towers';
-    const setbackCount = towers.filter((t) => t.deco).length;
-    const setbackMesh = new THREE.InstancedMesh(towerGeo, matArtDeco, Math.max(1, setbackCount));
-    setbackMesh.name = 'hopper-art-deco-setbacks';
-
-    const paletteColors = [
-      new THREE.Color('#9c523b'), // Venetian terracotta brick
-      new THREE.Color('#7f4938'), // Greenwich brownstone
-      new THREE.Color('#baa587'), // Art Deco limestone
-      new THREE.Color('#8e7b68'), // Sandstone shadow
-      new THREE.Color('#695c54'), // Warm slate brick
-    ];
-
-    // Collect glowing Hopper apartment windows + rooftop cedar water towers
-    const windowSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; color: THREE.Color }> = [];
-    const waterTowerSpecs: Array<{ x: number; y: number; z: number }> = [];
-    const winColors = [
-      new THREE.Color('#ffcf78'), // Cadmium amber apartment lamp
-      new THREE.Color('#8ae0be'), // Nighthawks emerald kitchen
-      new THREE.Color('#fff0c8'), // Warm ivory parlor
-      new THREE.Color('#f0a25a'), // Late sunset gold
-    ];
-
-    let sbIdx = 0;
-    towers.forEach((t, idx) => {
-      dummy.position.set(t.x, t.h * 0.5, t.z);
+    const paletteColors = [new THREE.Color('#9c523b'), new THREE.Color('#7f4938'), new THREE.Color('#baa587'), new THREE.Color('#8e7b68'), new THREE.Color('#695c54')];
+    DISTRICT.kit.forEach((k, idx) => {
+      dummy.position.set(k.x, k.height * 0.5, k.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(t.w, t.h, t.d);
+      dummy.scale.set(k.rect.maxX - k.rect.minX, k.height, k.rect.maxZ - k.rect.minZ);
       dummy.updateMatrix();
       towerMesh.setMatrixAt(idx, dummy.matrix);
-      towerMesh.setColorAt(idx, paletteColors[t.deco ? 2 + (idx % 2) : idx % 3]);
-
-      if (t.deco && sbIdx < setbackCount) {
-        const capH = t.h * 0.24;
-        dummy.position.set(t.x, t.h + capH * 0.5, t.z);
-        dummy.scale.set(t.w * 0.62, capH, t.d * 0.62);
-        dummy.updateMatrix();
-        setbackMesh.setMatrixAt(sbIdx++, dummy.matrix);
-      } else if (waterTowerSpecs.length < 44 && rand() > 0.35) {
-        waterTowerSpecs.push({ x: t.x + (rand() - 0.5) * 3, y: t.h + 2.2, z: t.z + (rand() - 0.5) * 3 });
-      }
-
-      // Populate a curated sprinkling of glowing Hopper "Night Windows" facing the avenue
-      if (windowSpecs.length < 420) {
-        const faceSignX = t.x > 0 ? -1 : 1;
-        const winCount = Math.min(4, Math.floor(t.h / 11));
-        for (let w = 0; w < winCount && windowSpecs.length < 420; w++) {
-          const wy = 7 + rand() * (t.h - 10);
-          const wz = t.z + (rand() - 0.5) * (t.d * 0.65);
-          windowSpecs.push({
-            x: t.x + faceSignX * (t.w * 0.5 + 0.08),
-            y: wy,
-            z: wz,
-            sx: 0.14,
-            sy: 1.8,
-            sz: 1.4,
-            color: winColors[windowSpecs.length % winColors.length],
-          });
-        }
-      }
+      towerMesh.setColorAt(idx, paletteColors[idx % paletteColors.length]);
     });
     towerMesh.instanceMatrix.needsUpdate = true;
     if (towerMesh.instanceColor) towerMesh.instanceColor.needsUpdate = true;
-    setbackMesh.instanceMatrix.needsUpdate = true;
+    towerMesh.computeBoundingSphere();
     addMesh(towerMesh);
-    addMesh(setbackMesh);
-
-    // Glowing "Night Windows" InstancedMesh (1 draw call for up to 420 illuminated windows!)
-    const winMat = makeGlowMat('#ffe5ae', '#ffbe61', 1.45);
-    const winMesh = new THREE.InstancedMesh(towerGeo, winMat, Math.max(1, windowSpecs.length));
-    winMesh.name = 'hopper-night-windows';
-    windowSpecs.forEach((ws, i) => {
-      dummy.position.set(ws.x, ws.y, ws.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(ws.sx, ws.sy, ws.sz);
-      dummy.updateMatrix();
-      winMesh.setMatrixAt(i, dummy.matrix);
-      winMesh.setColorAt(i, ws.color);
-    });
-    winMesh.instanceMatrix.needsUpdate = true;
-    if (winMesh.instanceColor) winMesh.instanceColor.needsUpdate = true;
-    addMesh(winMesh);
-
-    // Classic Manhattan Rooftop Cedar Water Towers (1 InstancedMesh)
-    const waterTowerGeo = bag.trackGeo(new THREE.CylinderGeometry(1.5, 1.5, 3.2, 10));
-    const waterTowerMesh = new THREE.InstancedMesh(waterTowerGeo, matCedar, Math.max(1, waterTowerSpecs.length));
-    waterTowerMesh.name = 'hopper-water-towers';
-    waterTowerSpecs.forEach((wt, i) => {
-      dummy.position.set(wt.x, wt.y, wt.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      waterTowerMesh.setMatrixAt(i, dummy.matrix);
-    });
-    waterTowerMesh.instanceMatrix.needsUpdate = true;
-    addMesh(waterTowerMesh);
   } else {
-    // Blender building kit, picked per tower by height and GPU-instanced (1 draw per material per kit piece).
-    // Each piece's street facade faces +X; snap yaw to the Manhattan grid so facades face the crossroads.
-    const buckets: Record<'walkup' | 'apartment' | 'decoTower' | 'decoSpire' | 'lowrise', THREE.Matrix4[]> = {
-      walkup: [],
-      apartment: [],
-      decoTower: [],
-      decoSpire: [],
-      lowrise: [],
-    };
-    const NATIVE_H = { walkup: 18, apartment: 40, decoTower: 90, decoSpire: 150, lowrise: 30 } as const;
-    const waterTowers: THREE.Matrix4[] = [];
-    for (const t of towers) {
-      const r = Math.hypot(t.x, t.z);
-      let kind: keyof typeof buckets;
-      if (t.h < 30) kind = 'walkup';
-      else if (t.h < 62) kind = r > 92 ? 'lowrise' : 'apartment';
-      else if (t.h < 118) kind = 'decoTower';
-      else kind = 'decoSpire';
-      const s = THREE.MathUtils.clamp(t.h / NATIVE_H[kind], 0.72, 1.35);
-      const yaw = Math.round(Math.atan2(t.z, -t.x) / (Math.PI / 2)) * (Math.PI / 2);
-      // Gentle non-uniform footprint variety so repeated pieces don't read as clones.
-      const sx = s * (0.92 + rand() * 0.16);
-      const sz = s * (0.92 + rand() * 0.16);
-      buckets[kind].push(trs(t.x, 0, t.z, yaw, sx, s, sz));
-      if ((kind === 'walkup' || kind === 'lowrise') && waterTowers.length < 44 && rand() > 0.4) {
-        const roofY = NATIVE_H[kind] * s;
-        waterTowers.push(trs(t.x + (rand() - 0.5) * 3, roofY, t.z + (rand() - 0.5) * 3, rand() * Math.PI));
-      }
+    const split: ReadonlySet<KitKind> = new Set(['lowrise', 'walkup']);
+    const buckets = new Map<string, THREE.Matrix4[]>();
+    for (const k of DISTRICT.kit) {
+      const key = split.has(k.kind) ? `${k.kind}:${k.x < 0 ? 'w' : 'e'}${k.z < 0 ? 'n' : 's'}` : k.kind;
+      let arr = buckets.get(key);
+      if (!arr) buckets.set(key, (arr = []));
+      arr.push(trs(k.x, 0, k.z, k.yaw, k.sx, k.sy, k.sz));
     }
-    addMesh(instanceModel(M.walkup, buckets.walkup, 'skyline-walkups').group);
-    addMesh(instanceModel(M.apartment, buckets.apartment, 'skyline-apartments').group);
-    addMesh(instanceModel(M.decoTower, buckets.decoTower, 'skyline-deco-towers').group);
-    addMesh(instanceModel(M.decoSpire, buckets.decoSpire, 'skyline-deco-spires').group);
-    addMesh(instanceModel(M.lowrise, buckets.lowrise, 'skyline-lowrise').group);
-    addMesh(instanceModel(M.waterTower, waterTowers, 'skyline-water-towers').group);
+    for (const [key, mats] of buckets) {
+      const kind = key.split(':')[0] as KitKind;
+      addMesh(instanceModel(M[kind], mats, `skyline-${key}`).group);
+    }
+    addMesh(
+      instanceModel(
+        M.waterTower,
+        DISTRICT.waterTowers.map((w) => trs(w.x, w.y, w.z, w.yaw)),
+        'skyline-water-towers',
+      ).group,
+    );
   }
 
   // 8. 1940s GREENWICH VILLAGE GOOSENECK STREETLAMPS (2 InstancedMeshes: posts + glowing amber globes)
@@ -949,6 +1121,8 @@ export function buildHopperArchitecture(
   }
   // El-Train platform & Coastal Skywalk vintage lamps
   lampPositions.push([8.5, EL_TRAIN_Y, -5.2], [18.5, EL_TRAIN_Y, -5.2]);
+  const districtLampStart = lampPositions.length;
+  for (const l of DISTRICT.lamps) lampPositions.push([l.x, l.y, l.z]);
   lampPositions.push([0.0, SEA_ROOMS_Y, -21.5], [-10.0, SEA_ROOMS_Y, -21.5]);
 
   if (!M) {
@@ -975,7 +1149,9 @@ export function buildHopperArchitecture(
     addMesh(lampGlobes);
   } else {
     // Cast-iron gooseneck lamps; the arm points along the model's +X, so turn each toward the roadway.
-    const lampYaw = ([lx, ly, lz]: [number, number, number]): number => {
+    const lampYaw = ([lx, ly, lz]: [number, number, number], i: number): number => {
+      const dl = DISTRICT.lamps[i - districtLampStart];
+      if (i >= districtLampStart && dl) return dl.yaw;
       if (ly > 1) return 0;
       if (Math.abs(lz) > 6 && Math.abs(lz) < 7) return lz < 0 ? -Math.PI / 2 : Math.PI / 2;
       return lx < 0 ? 0 : Math.PI;
@@ -983,7 +1159,7 @@ export function buildHopperArchitecture(
     addMesh(
       instanceModel(
         M.streetlamp,
-        lampPositions.map((p) => trs(p[0], p[1], p[2], lampYaw(p))),
+        lampPositions.map((p, i) => trs(p[0], p[1], p[2], lampYaw(p, i))),
         'hopper-streetlamps',
       ).group,
     );
@@ -1083,6 +1259,7 @@ export function buildHopperArchitecture(
     const py = playerPos ? playerPos.y : 0;
     const px = playerPos ? playerPos.x : 0;
     const pz = playerPos ? playerPos.z : 10;
+    skyDome.position.set(px, py, pz);
 
     if (py < -6.2) {
       // Sub-2 Boiler Vault: glowing coal hearth + iron well-spiral lantern
@@ -1165,6 +1342,7 @@ export function buildHopperArchitecture(
     hemiLight,
     dirLight,
     emissiveLampMaterials,
+    wetSurfaceMaterials,
     updateLighting,
     drawCallEstimate,
   };

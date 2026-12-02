@@ -363,6 +363,9 @@ export function createWetAsphaltMaterial(u: HopperShaderUniforms): THREE.MeshSta
     metalness: 0.12,
   });
 
+  // Picked up by rain.ts (`makeWet`) for puddles, rain rings and streaked lamp reflections.
+  material.userData.wetKind = 'asphalt';
+
   material.colorNode = Fn(() => {
     const wp = positionWorld;
     // Subtle paving stone / asphalt grain

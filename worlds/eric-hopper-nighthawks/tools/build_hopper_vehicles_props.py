@@ -1456,8 +1456,9 @@ def validate(names):
 BUILDERS = [
     build_checker_cab, build_coupe, build_milk_truck, build_police, build_limo, build_streetcar,
     build_train_car,
-    build_fig_man_fedora_seated, build_fig_woman_red_seated, build_fig_counterman, build_fig_standing_man,
-    build_fig_usherette,
+    # fig_* GLBs are now built by build_hopper_figures.py (sculpted SDF figures); the legacy
+    # build_fig_* mannequins below are kept for reference but no longer run by default, so re-running
+    # this script does not clobber them. Pass e.g. `-- fig_counterman` to force a legacy rebuild.
     build_streetlamp, build_hydrant, build_barber_pole, build_bench,
 ]
 
@@ -1466,7 +1467,9 @@ if __name__ == "__main__":
     only = None
     if "--" in sys.argv:
         only = set(sys.argv[sys.argv.index("--") + 1:])
-    for b in BUILDERS:
+    legacy = [build_fig_man_fedora_seated, build_fig_woman_red_seated, build_fig_counterman,
+              build_fig_standing_man, build_fig_usherette]
+    for b in BUILDERS + ([f for f in legacy if only and f.__name__.replace("build_", "") in only]):
         nm = b.__name__.replace("build_", "")
         if only and nm not in only:
             continue

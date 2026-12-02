@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
   EL_TRAIN_Y,
-  HOPPER_SECRETS,
   MID_VIADUCT_Y,
   SUB_1_Y,
   UPPER_EXPRESS_Y,
@@ -9,6 +8,8 @@ import {
   sampleWovenThreadPose,
 } from './terrain';
 import { createResourceBag, type ResourceBag } from './architecture';
+import { setRideableFloors, type RideableFloor } from './rideables';
+import { createShuttle, type Shuttle, type ShuttleSample } from './shuttle';
 import { instanceModel, type HopperKit, type HopperModelId, type ModelInstances } from './models';
 
 const VEHICLE_MODEL: Record<VehicleClassId, HopperModelId> = {
@@ -130,7 +131,19 @@ export interface TrainLineSpec {
   bodyColor: string;
   windowColor: string;
   phaseOffset: number;
+  /** Shuttle line ends (train centre x) and stations; trains run back and forth stopping at each. */
+  minX: number;
+  maxX: number;
+  stops: ReadonlyArray<number>;
 }
+
+/** Shuttle line extent shared by trains and streetcars (east-west, metres). */
+export const TRANSIT_EXTENT_X = 340;
+/** Car floor height above the model origin (rail/road level) for riders. */
+const TRAIN_FLOOR_OFFSET = 1.0;
+const STREETCAR_FLOOR_OFFSET = 0.98;
+/** Seconds a train or streetcar waits at each stop. */
+const STATION_DWELL = 12;
 
 export const MULTI_LEVEL_TRAINS: ReadonlyArray<TrainLineSpec> = [
   {
@@ -145,6 +158,9 @@ export const MULTI_LEVEL_TRAINS: ReadonlyArray<TrainLineSpec> = [
     bodyColor: '#485258',
     windowColor: '#ffe3a3',
     phaseOffset: 0.1,
+    minX: -TRANSIT_EXTENT_X,
+    maxX: TRANSIT_EXTENT_X,
+    stops: [-105, 0, 105],
   },
   {
     id: 'elevated-el',
@@ -158,6 +174,9 @@ export const MULTI_LEVEL_TRAINS: ReadonlyArray<TrainLineSpec> = [
     bodyColor: '#693424',
     windowColor: '#ffd882',
     phaseOffset: 0.38,
+    minX: -TRANSIT_EXTENT_X,
+    maxX: TRANSIT_EXTENT_X,
+    stops: [-112, 15.75, 112],
   },
   {
     id: 'mid-sky-viaduct',
@@ -171,6 +190,9 @@ export const MULTI_LEVEL_TRAINS: ReadonlyArray<TrainLineSpec> = [
     bodyColor: '#5d6b75',
     windowColor: '#b0f0da',
     phaseOffset: 0.62,
+    minX: -TRANSIT_EXTENT_X,
+    maxX: TRANSIT_EXTENT_X,
+    stops: [0],
   },
   {
     id: 'upper-art-deco',
@@ -184,6 +206,9 @@ export const MULTI_LEVEL_TRAINS: ReadonlyArray<TrainLineSpec> = [
     bodyColor: '#c9a65e',
     windowColor: '#fff0c2',
     phaseOffset: 0.85,
+    minX: -TRANSIT_EXTENT_X,
+    maxX: TRANSIT_EXTENT_X,
+    stops: [],
   },
 ];
 
@@ -194,13 +219,20 @@ interface VehicleInstance {
   speed: number;
   span: number;
   phase: number;
+  /** Rideable streetcars shuttle back and forth instead of looping. */
+  shuttle?: Shuttle;
 }
+
+/** Streetcar stops on the 14th St track (x), either side of Greenwich Avenue. */
+export const STREETCAR_STOPS: ReadonlyArray<number> = [-105, -35, 35, 105];
 
 export interface HopperTransitHandles {
   root: THREE.Group;
   bag: ResourceBag;
   drawCallCount: number;
   update: (elapsed: number, foundSecretIds: ReadonlyArray<string>) => void;
+  /** Live timetable state per train line (for the HUD and the subway signs). */
+  trainState: (lineId: string) => ShuttleSample | null;
 }
 
 /**
@@ -263,14 +295,17 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
   const vehicles: VehicleInstance[] = [];
   const laneSpecs: ReadonlyArray<{ z: number; y: number; dir: 1 | -1; speed: number; span: number; classes: VehicleClassId[] }> = [
     // Streetcar tracks on 14th St (Z = -3.4 m)
-    { z: -3.4, y: 0.0, dir: 1, speed: 6.2, span: 150, classes: ['wooden-streetcar', 'wooden-streetcar'] },
+    { z: -2.0, y: 0.0, dir: 1, speed: 6.2, span: 150, classes: ['wooden-streetcar'] },
     // Westbound 14th St lane (Z = +0.5 m)
-    { z: 0.5, y: 0.0, dir: -1, speed: 9.8, span: 165, classes: ['checker-cab', 'black-coupe', 'milk-truck', 'nypd-squad', 'streamliner-limo'] },
+    { z: 1.8, y: 0.0, dir: -1, speed: 9.8, span: 680, classes: ['checker-cab', 'black-coupe', 'milk-truck', 'nypd-squad', 'streamliner-limo'] },
     // Eastbound 14th St lane (Z = +3.5 m)
-    { z: 3.5, y: 0.0, dir: 1, speed: 10.6, span: 165, classes: ['checker-cab', 'streamliner-limo', 'black-coupe', 'checker-cab', 'nypd-squad', 'milk-truck'] },
+    { z: 4.1, y: 0.0, dir: 1, speed: 10.6, span: 680, classes: ['checker-cab', 'streamliner-limo', 'black-coupe', 'checker-cab', 'nypd-squad', 'milk-truck'] },
     // Outer Northern & Southern cross-streets (Z = -42 m & +42 m) for rich urban depth
-    { z: -42.0, y: 0.0, dir: -1, speed: 12.2, span: 190, classes: ['checker-cab', 'black-coupe', 'milk-truck', 'streamliner-limo'] },
-    { z: 42.0, y: 0.0, dir: 1, speed: 11.4, span: 190, classes: ['nypd-squad', 'checker-cab', 'black-coupe', 'wooden-streetcar'] },
+    { z: -42.0, y: 0.0, dir: -1, speed: 12.2, span: 680, classes: ['checker-cab', 'black-coupe', 'milk-truck', 'streamliner-limo'] },
+    { z: 42.0, y: 0.0, dir: 1, speed: 11.4, span: 680, classes: ['nypd-squad', 'checker-cab', 'black-coupe', 'wooden-streetcar'] },
+    // Cross streets further out in the expanded city.
+    { z: -126.0, y: 0.0, dir: 1, speed: 12.6, span: 680, classes: ['milk-truck', 'checker-cab', 'black-coupe', 'checker-cab'] },
+    { z: 126.0, y: 0.0, dir: -1, speed: 11.8, span: 680, classes: ['streamliner-limo', 'checker-cab', 'nypd-squad', 'black-coupe'] },
   ];
 
   const classById = new Map(VINTAGE_VEHICLE_CLASSES.map((c) => [c.id, c]));
@@ -285,6 +320,16 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
         speed: lane.speed * lane.dir,
         span: lane.span,
         phase: (idx + 0.15) / lane.classes.length,
+        shuttle:
+          cid === 'wooden-streetcar'
+            ? createShuttle({
+                minX: -TRANSIT_EXTENT_X * 0.8,
+                maxX: TRANSIT_EXTENT_X * 0.8,
+                stops: lane.z === -2.0 ? STREETCAR_STOPS : [0],
+                speed: Math.abs(lane.speed),
+                dwell: STATION_DWELL,
+              })
+            : undefined,
       });
     });
   }
@@ -364,7 +409,7 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
     medallionsMesh.setMatrixAt(i, dummy.matrix);
   }
   medallionsMesh.instanceMatrix.needsUpdate = true;
-  root.add(medallionsMesh);
+  // Gold floor discs and diamond sconces are no longer shown (the tour follows citizens now, not a marked thread).
 
   // Chapter Sconces marking each of the 16 Anthology Pages along WOVEN_THREAD_PATH
   const sconceGeo = bag.trackGeo(new THREE.OctahedronGeometry(0.24, 0));
@@ -386,44 +431,50 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
     sconcesMesh.setMatrixAt(i, dummy.matrix);
   });
   sconcesMesh.instanceMatrix.needsUpdate = true;
-  root.add(sconcesMesh);
 
-  // 4. 18 HIDDEN HOPPER SECRETS (1 InstancedMesh of subtle golden halos!)
-  const haloGeo = bag.trackGeo(new THREE.TorusGeometry(0.42, 0.055, 8, 18));
-  const haloMat = bag.trackMat(
-    new THREE.MeshStandardNodeMaterial({
-      color: '#ffe8a3',
-      emissive: '#f5b842',
-      emissiveIntensity: 1.7,
-      roughness: 0.2,
-      metalness: 0.65,
-    }),
+
+  // Secrets no longer float golden rings: they're found by exploring, with no markers.
+
+  const trainShuttles = MULTI_LEVEL_TRAINS.map((line) =>
+    createShuttle({ minX: line.minX, maxX: line.maxX, stops: line.stops, speed: Math.abs(line.speed), dwell: STATION_DWELL }),
   );
-  const secretHalosMesh = new THREE.InstancedMesh(haloGeo, haloMat, HOPPER_SECRETS.length);
-  secretHalosMesh.name = 'hopper-secret-golden-halos';
-  root.add(secretHalosMesh);
+  const trainSamples = new Map<string, ShuttleSample>();
+  const prevCarX: number[] = [];
+  const rideFloors: RideableFloor[] = [];
 
-  const update = (elapsed: number, foundSecretIds: ReadonlyArray<string>) => {
-    // Update Multi-Level Trains
+  const update = (elapsed: number, _foundSecretIds: ReadonlyArray<string>) => {
+    // Update Multi-Level Trains: back-and-forth shuttles with station stops; car floors are rideable.
+    rideFloors.length = 0;
     let carIdx = 0;
-    for (const line of MULTI_LEVEL_TRAINS) {
-      const wrapped = (((elapsed * line.speed) / line.span + line.phaseOffset) % 1 + 1) % 1;
-      const headX = (wrapped - 0.5) * line.span;
+    MULTI_LEVEL_TRAINS.forEach((line, li) => {
+      const st = trainShuttles[li].sample(elapsed + line.phaseOffset * trainShuttles[li].period);
+      trainSamples.set(line.id, st);
       const spacing = line.carLength + 0.7;
-      const trailSign = line.speed >= 0 ? -1 : 1;
-
       for (let c = 0; c < line.cars; c++) {
-        const cx = headX + trailSign * c * spacing;
-        dummy.position.set(cx, line.y + 1.4, line.z);
+        const cx = st.x + (c - (line.cars - 1) / 2) * spacing;
+        const prev = prevCarX[carIdx];
+        const dx = Number.isFinite(prev) && Math.abs(cx - prev) < 3 ? cx - prev : 0;
+        prevCarX[carIdx] = cx;
+        rideFloors.push({
+          id: `${line.id}-${c}`,
+          minX: cx - line.carLength * 0.5 + 0.25,
+          maxX: cx + line.carLength * 0.5 - 0.25,
+          minZ: line.z - 1.05,
+          maxZ: line.z + 1.05,
+          y: line.y + TRAIN_FLOOR_OFFSET,
+          dx,
+          dz: 0,
+        });
         if (trainModels) {
           dummy.position.set(cx, line.y, line.z);
-          dummy.rotation.set(0, line.speed >= 0 ? 0 : Math.PI, 0);
+          dummy.rotation.set(0, st.dir > 0 ? 0 : Math.PI, 0);
           dummy.scale.set(line.carLength / TRAIN_MODEL_LENGTH, 1, 1);
           dummy.updateMatrix();
           trainModels.setMatrixAt(carIdx, dummy.matrix);
           carIdx++;
           continue;
         }
+        dummy.position.set(cx, line.y + 1.4, line.z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(line.carLength, 1, 1);
         dummy.updateMatrix();
@@ -435,7 +486,7 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
         trainWindows.setMatrixAt(carIdx, dummy.matrix);
         carIdx++;
       }
-    }
+    });
     if (trainModels) trainModels.commit();
     else {
       trainBodies.instanceMatrix.needsUpdate = true;
@@ -444,9 +495,31 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
 
     // Update 6 Vintage 1940s Vehicle Classes
     vehicles.forEach((v, i) => {
-      const wrapped = (((elapsed * v.speed) / v.span + v.phase) % 1 + 1) % 1;
-      const vx = (wrapped - 0.5) * v.span;
-      const dirSign = v.speed >= 0 ? 1 : -1;
+      let vx: number;
+      let dirSign: number;
+      if (v.shuttle) {
+        const st = v.shuttle.sample(elapsed + v.phase * v.shuttle.period);
+        vx = st.x;
+        dirSign = st.dir;
+        const key = 1000 + i;
+        const prev = prevCarX[key];
+        const dx = Number.isFinite(prev) && Math.abs(vx - prev) < 3 ? vx - prev : 0;
+        prevCarX[key] = vx;
+        rideFloors.push({
+          id: `streetcar-${i}`,
+          minX: vx - v.spec.length * 0.5 + 0.3,
+          maxX: vx + v.spec.length * 0.5 - 0.3,
+          minZ: v.z - v.spec.width * 0.5 + 0.15,
+          maxZ: v.z + v.spec.width * 0.5 - 0.15,
+          y: v.y + STREETCAR_FLOOR_OFFSET,
+          dx,
+          dz: 0,
+        });
+      } else {
+        const wrapped = (((elapsed * v.speed) / v.span + v.phase) % 1 + 1) % 1;
+        vx = (wrapped - 0.5) * v.span;
+        dirSign = v.speed >= 0 ? 1 : -1;
+      }
 
       const model = vehicleModels.get(v.spec.id);
       if (model) {
@@ -497,18 +570,7 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
       vehAccents.instanceMatrix.needsUpdate = true;
     }
 
-    // Gentle hover & rotation on 18 Golden Hopper Secret Halos (found secrets settle softly into subtle floor rings)
-    HOPPER_SECRETS.forEach((sec, i) => {
-      const found = foundSecretIds.includes(sec.id);
-      const bob = found ? 0 : Math.sin(elapsed * 2.1 + i * 0.9) * 0.18;
-      dummy.position.set(sec.x, sec.y + bob, sec.z);
-      dummy.rotation.set(found ? Math.PI / 2 : 0.32, elapsed * (found ? 0.2 : 1.1) + i, 0);
-      const s = found ? 0.38 : 1.0 + Math.sin(elapsed * 2.6 + i) * 0.08;
-      dummy.scale.set(s, s, s);
-      dummy.updateMatrix();
-      secretHalosMesh.setMatrixAt(i, dummy.matrix);
-    });
-    secretHalosMesh.instanceMatrix.needsUpdate = true;
+    setRideableFloors(rideFloors);
   };
 
   // Initial pose frame so even static preview snapshots look alive immediately!
@@ -518,10 +580,11 @@ export function buildHopperTransitAndThread(kit?: HopperKit): HopperTransitHandl
     root,
     bag,
     drawCallCount: kit
-      ? 3 +
+      ? 0 +
         (trainModels?.meshes.length ?? 0) +
         [...vehicleModels.values()].reduce((n, m) => n + m.meshes.length, 0)
-      : 8,
+      : 5,
+    trainState: (lineId: string) => trainSamples.get(lineId) ?? null,
     update,
   };
 }

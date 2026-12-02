@@ -86,15 +86,17 @@ describe('Edward Hopper Nighthawks portal alignment & walkability contract', () 
 
   it('configures exact walk bounds, respawn threshold, and returns NO_GROUND beyond the street plate', () => {
     expect(HOPPER_WALK_BOUNDS).toEqual({
-      minX: -155,
-      maxX: 155,
-      minZ: -155,
-      maxZ: 155,
+      minX: -350,
+      maxX: 350,
+      minZ: -350,
+      maxZ: 350,
       maxY: 210,
     });
     expect(FALL_RESPAWN_BELOW).toBe(-24);
-    expect(stationHeight(90, 90, 0)).toBe(NO_GROUND);
-    expect(stationHeight(-90, 90)).toBe(NO_GROUND);
+    // The city now covers the whole ±348 m island; only past the seawall is there nothing to stand on.
+    expect(stationHeight(90, 90, 0)).toBeCloseTo(SIDEWALK_Y, 4);
+    expect(stationHeight(355, 0, 0)).toBe(NO_GROUND);
+    expect(stationHeight(-90, 352)).toBe(NO_GROUND);
   });
 });
 
@@ -133,7 +135,8 @@ describe('Wide linear stairways & 3 monumental walkable spiral staircases', () =
   });
 
   it('supports smooth continuous walking up and down all 3 monumental spiral staircases without jumping turns or falling', () => {
-    expect(SPIRAL_STAIRS.length).toBe(3);
+    // The 3 hand-built monumental spirals come first; the district adds the El station spirals after them.
+    expect(SPIRAL_STAIRS.length).toBeGreaterThanOrEqual(3);
 
     // Verify elevation coverage matches design spec
     expect(SPIRAL_STAIRS[0].startY).toBe(SUB_2_Y);
@@ -179,13 +182,13 @@ describe('Wide linear stairways & 3 monumental walkable spiral staircases', () =
   });
 
   it('keeps Sub-1 IND Subway (-4.2 m) and Sub-2 Boiler Vault (-8.4 m) isolated from street snap', () => {
-    expect(UNDERGROUND_OPENINGS.length).toBe(3);
+    expect(UNDERGROUND_OPENINGS.slice(0, 3).map((o) => o.id)).toEqual(['well-spiral-shaft', 'sw-ind-stair', 'ne-ind-stair']);
     expect(stationHeight(0, -12, SUB_1_Y)).toBeCloseTo(SUB_1_Y, 2);
     expect(stationHeight(-6, 18, SUB_2_Y)).toBeCloseTo(SUB_2_Y, 2);
-    expect(stationHeight(14, -2, EL_TRAIN_Y)).toBeCloseTo(EL_TRAIN_Y, 2);
+    expect(stationHeight(9, -2, EL_TRAIN_Y)).toBeCloseTo(EL_TRAIN_Y, 2);
     expect(stationHeight(15, -4, SEA_ROOMS_Y)).toBeCloseTo(SEA_ROOMS_Y, 2);
-    expect(stationHeight(-17, -22, PENTHOUSE_Y)).toBeCloseTo(PENTHOUSE_Y, 2);
-    expect(stationHeight(-17, -24, LIGHTHOUSE_Y)).toBeCloseTo(LIGHTHOUSE_Y, 2);
+    expect(stationHeight(-10, -30, PENTHOUSE_Y)).toBeCloseTo(PENTHOUSE_Y, 2);
+    expect(stationHeight(-10, -18, LIGHTHOUSE_Y)).toBeCloseTo(LIGHTHOUSE_Y, 2);
   });
 });
 
@@ -305,7 +308,7 @@ describe('Hopper painterly light cycle, WebGPU/TSL architecture & performance bu
     // Verify transit specs
     expect(MULTI_LEVEL_TRAINS.length).toBe(4);
     expect(VINTAGE_VEHICLE_CLASSES.length).toBe(6);
-    expect(transit.drawCallCount).toBe(8);
+    expect(transit.drawCallCount).toBe(5);
 
     // Run one lighting & transit frame update cleanly
     const light = sampleHopperLightCycle(30);
@@ -321,7 +324,7 @@ describe('Hopper painterly light cycle, WebGPU/TSL architecture & performance bu
   });
 
   it('strictly obeys Three.js WebGPU + TSL r181+ import rules across all room files', () => {
-    const files = ['index.ts', 'terrain.ts', 'shaders.ts', 'architecture.ts', 'transit.ts', 'storyEngine.ts', 'audioHud.ts', 'models.ts'];
+    const files = ['index.ts', 'terrain.ts', 'shaders.ts', 'architecture.ts', 'transit.ts', 'storyEngine.ts', 'audioHud.ts', 'models.ts', 'district.ts', 'citizenDays.ts'];
     for (const file of files) {
       const src = readFileSync(resolve(__dirname, file), 'utf8');
       expect(src).not.toMatch(/from\s+['"]three['"]/);

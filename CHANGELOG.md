@@ -2,6 +2,27 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Nighthawks Quarter: 5× city, enterable buildings, rideable trains, rain & wet streets, citizen-day tours (`eric-hopper-nighthawks`) (2026-12-01)
+
+### Added
+- **5× bigger city** (`district.ts`, walk bounds ±350 m): Manhattan grid of avenues (every 70 m) and cross streets (every 42 m), seawall, 710 instanced Blender kit buildings with box colliders, built once at module load from a seeded layout.
+- **Explorable interiors & connections:** 16 enterable 3–5 storey buildings (door openings, interior stairs, Hopper rooms with bed/table/chair/lamp and sun patches, 4 cellars), 27 skybridges at 8.6–21.2 m, 6 pedestrian tunnels to the subway, full-length enclosed IND subway tube with stations at x −105/0/105, El platforms at x ±112, fire escapes (86 new stairs in total).
+- **Rideable subway, El and streetcars** (`shuttle.ts`, `rideables.ts`): trains shuttle back and forth with 12 s station stops instead of wrapping; car floors are walkable and the room collider carries you with the car. HUD shows "boarding — step aboard (Ns)" / "arriving in Ns" / "Riding".
+- **Subway wayfinding** (`wayfinding.ts`): gold chevrons on the ground with a light pulse running toward the trains (from both portals and the 14th St corners, down the stairs, across the concourse), plus green IND globe lamps at the entrances.
+- **Rain by default + wet streets** (`rain.ts`), after Earth's rainfall / signGleam: GPU rain streaks in a box around the eye; outdoor surfaces darken and gloss, puddles mirror, rain rings ripple them, and the 16 nearest lamps/windows/marquees reflect as long streaks.
+- **"A day in the life" idle tours** (`citizenDays.ts`, `citizenWalker.ts`): every idle/[B] picks a different citizen (12 characters) and walks their continuous ≥400 m route through streets, interiors, bridges, tunnels and the subway with short literary beats; it eases in from your view and the next day starts where the last ended — no cuts.
+- **Higher-detail diner people** (`tools/build_hopper_figures.py`): ~9–10k-tri sculpted figures with faces, hands, hair and tailored clothing, now seated on the diner's actual stools.
+
+### Changed / Fixed
+- Stairs no longer poke through roofs: decks get real stairwell openings (round for spirals) and are cut around solid buildings, in both rendering and physics; a test checks every stair against every deck/solid.
+- Removed the floating golden secret rings, the gold floor discs / diamond sconces of the old thread, and all bell/ring chimes.
+- Art Deco helix moved to (31, −19.5) off the El track; streetcar track moved to z −2 between the El legs; car lanes moved clear of them; traffic spans cover the bigger city.
+
+### Design & engineering decisions
+- Riding needed no engine change: the room collider is called every walking frame, so it adds the floor's per-frame movement (once per transit update) and `stationHeight` treats moving car floors as walkable.
+- Shuttles (back-and-forth with dwell) instead of wrap-around loops so a rider is never teleported off the end of the line.
+- Weak-laptop budget: city kit stays one InstancedMesh per material per piece, rain and arrows are pure TSL, wet reflections loop over only 16 lights, layout/nav-graph work is spread over frames with `breathe()`.
+
 ## Nighthawks Quarter: Blender-modeled landmarks, skyline, vehicles & figures (`eric-hopper-nighthawks`) (2026-12-01)
 
 ### Added

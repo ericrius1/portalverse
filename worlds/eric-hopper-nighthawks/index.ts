@@ -4,10 +4,8 @@ import type { Vec3Tuple } from '@portalverse/core/types';
 import {
   FALL_RESPAWN_BELOW,
   HOPPER_WALK_BOUNDS,
-  WOVEN_THREAD_PATH,
   createHopperCollider,
   getDistrictName,
-  sampleWovenThreadPose,
   stationHeight,
 } from './terrain';
 import {
@@ -18,9 +16,16 @@ import {
   sampleHopperLightCycle,
   syncHopperShaderUniforms,
 } from './shaders';
-import { buildHopperArchitecture } from './architecture';
-import { buildHopperTransitAndThread } from './transit';
+import { buildHopperArchitecture, prewarmHopperArchitecture } from './architecture';
+import { warmCitizenDays } from './citizenDays';
+import { buildHopperTransitAndThread, MULTI_LEVEL_TRAINS } from './transit';
 import { loadHopperKit, type HopperKit } from './models';
+import { clearRideableFloors } from './rideables';
+import { buildSubwayWayfinding } from './wayfinding';
+import { createRainWeather, type WetLight } from './rain';
+import { createCitizenWalker, type CitizenWalker } from './citizenWalker';
+import { rideableFloorUnder } from './rideables';
+import type { AnthologyPage } from './storyEngine';
 import {
   checkSecretDiscovery,
   checkStoryStepProximity,
@@ -34,7 +39,6 @@ import {
 import { createHopperAudio, createHopperHud, type HopperAudio, type HopperHud } from './audioHud';
 
 const IDLE_BOOK_WANDER_SECONDS = 28;
-const BOOK_WANDER_SECONDS_PER_PAGE = 9.5;
 
 /**
  * EDWARD HOPPER: NIGHTHAWKS & COASTAL LIGHT (`eric-hopper-nighthawks`)
@@ -88,6 +92,10 @@ export default defineRoom('eric-hopper-nighthawks', {
 
     await ctx.breathe();
 
+    // Spread the city's one-time layout/graph work over frames before building.
+    await prewarmHopperArchitecture(ctx.breathe);
+    await warmCitizenDays(ctx.breathe);
+
     const arch = buildHopperArchitecture(textures, shaderUniforms, kit);
     root.add(arch.root);
 
@@ -96,6 +104,63 @@ export default defineRoom('eric-hopper-nighthawks', {
     // 4. Multi-Level 1940s Transit, 6 Vintage Vehicle Classes, Brass Woven Thread & 18 Secret Halos
     const transit = buildHopperTransitAndThread(kit);
     root.add(transit.root);
+
+    // Rain by default, with wet glossy streets mirroring the lamps and windows in long streaks.
+    const weather = createRainWeather();
+    root.add(weather.rain);
+    root.updateMatrixWorld(true);
+    const wetLights: WetLight[] = [];
+    {
+      const archAny = arch as unknown as { wetSurfaceMaterials?: THREE.MeshStandardNodeMaterial[] };
+      const wetMats = new Set<THREE.MeshStandardNodeMaterial>(archAny.wetSurfaceMaterials ?? []);
+      const box = new THREE.Box3();
+      const c = new THREE.Vector3();
+      const m = new THREE.Matrix4();
+      const col = new THREE.Color();
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mat = mesh.material as THREE.MeshStandardNodeMaterial;
+        if (!mat || Array.isArray(mat)) return;
+        const kind = mat.userData?.wetKind as 'asphalt' | 'paving' | undefined;
+        if (kind) weather.makeWet(mat, kind);
+        if (!(mat.name || '').startsWith('glow_')) return;
+        // Every lamp, lit window and bulb near street level becomes a light seen in the wet ground.
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        mesh.geometry.boundingBox!.getCenter(c);
+        col.copy(mat.emissive ?? mat.color).multiplyScalar(0.9);
+        const push = (p: THREE.Vector3) => {
+          if (p.y > 45 || wetLights.length > 1500) return;
+          wetLights.push({ x: p.x, y: p.y, z: p.z, r: col.r, g: col.g, b: col.b });
+        };
+        if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
+          const im = mesh as THREE.InstancedMesh;
+          if (im.instanceMatrix.usage === THREE.DynamicDrawUsage) return; // moving trains / cars
+          for (let i = 0; i < im.count; i++) {
+            im.getMatrixAt(i, m);
+            push(c.clone().applyMatrix4(m).applyMatrix4(im.matrixWorld));
+          }
+        } else {
+          box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
+          // Big glowing surfaces (the diner's lit wall, the marquee) count as a few lights along their length.
+          const size = box.getSize(new THREE.Vector3());
+          const steps = Math.min(6, Math.max(1, Math.round(Math.max(size.x, size.z) / 3)));
+          for (let k = 0; k < steps; k++) {
+            const t = (k + 0.5) / steps;
+            push(new THREE.Vector3(
+              THREE.MathUtils.lerp(box.min.x, box.max.x, size.x >= size.z ? t : 0.5),
+              (box.min.y + box.max.y) * 0.5,
+              THREE.MathUtils.lerp(box.min.z, box.max.z, size.x >= size.z ? 0.5 : t),
+            ));
+          }
+        }
+      });
+      for (const mat of wetMats) weather.makeWet(mat, 'paving');
+    }
+
+    // Glowing chevrons + green IND globes leading the way down to the subway trains.
+    const wayfinding = buildSubwayWayfinding();
+    root.add(wayfinding.root);
 
     // 5. 100% GPU-Animated Distant Traffic Light-Streams & Diagonal Sunlit Dust Motes (0 ms CPU)
     const gpuTrafficAndMotes = createGpuTrafficAndMotesMesh(shaderUniforms);
@@ -112,8 +177,8 @@ export default defineRoom('eric-hopper-nighthawks', {
 
     // Book-Wander ("turning pages of a book") state
     let bookWanderActive = false;
-    let bookThreadT = 0;
-    let lastBookPageIndex = -1;
+    let walker: CitizenWalker | null = null;
+    let citizenSeed = (Date.now() >>> 0) % 100000;
     let bookLookYaw = 0;
     let bookLookPitch = 0;
     let releaseBookHold: ((easeSeconds?: number) => void) | null = null;
@@ -123,10 +188,6 @@ export default defineRoom('eric-hopper-nighthawks', {
     let hud: HopperHud | null = null;
     let hudRefreshAccum = 0;
 
-    const camLookTarget = new THREE.Vector3();
-    const camForward = new THREE.Vector3();
-    const camRight = new THREE.Vector3();
-    const worldUp = new THREE.Vector3(0, 1, 0);
 
     const stopBookWander = (easeSeconds = 0.65) => {
       if (!bookWanderActive && !releaseBookHold) return;
@@ -143,22 +204,13 @@ export default defineRoom('eric-hopper-nighthawks', {
       const player = ctx.player;
       if (!player || bookWanderActive) return;
 
-      // Start gliding from the Woven Thread waypoint nearest to where the player is standing
-      let nearestIdx = 0;
-      let nearestDistSq = Infinity;
-      WOVEN_THREAD_PATH.forEach((wp, idx) => {
-        const dx = wp.pos[0] - player.position.x;
-        const dy = wp.pos[1] - player.position.y;
-        const dz = wp.pos[2] - player.position.z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < nearestDistSq) {
-          nearestDistSq = d2;
-          nearestIdx = idx;
-        }
-      });
-
-      bookThreadT = nearestIdx / WOVEN_THREAD_PATH.length;
-      lastBookPageIndex = nearestIdx;
+      // A different citizen's day each time, starting from the walkable spot nearest the player.
+      citizenSeed = (citizenSeed * 48271 + 11) % 2147483647;
+      walker = createCitizenWalker(
+        citizenSeed,
+        [player.position.x, player.position.y, player.position.z],
+        player.camera,
+      );
       bookLookYaw = 0;
       bookLookPitch = 0;
       bookWanderActive = true;
@@ -177,7 +229,6 @@ export default defineRoom('eric-hopper-nighthawks', {
           idleSeconds = 0;
         },
       );
-      audio?.playJazzChime('page');
     };
 
     const toggleBookWander = () => {
@@ -188,7 +239,21 @@ export default defineRoom('eric-hopper-nighthawks', {
     const cycleLightPhase = () => {
       // Jump forward by 1/4 of the 4-phase Hopper painterly cycle
       lightCycleOffset += HOPPER_CYCLE_DURATION / 4;
-      audio?.playJazzChime('page');
+    };
+
+    /** Short boarding hint when the player is on a platform near a train or streetcar stop. */
+    const transitHint = (x: number, y: number, z: number): string => {
+      if (rideableFloorUnder(x, y, z)) return ' · Riding — step off at a stop';
+      for (const line of MULTI_LEVEL_TRAINS) {
+        const st = transit.trainState(line.id);
+        if (!st || Math.abs(y - (line.y - 0.15)) > 3 || Math.abs(z - line.z) > 9) continue;
+        if (Math.abs(x - st.nextStop) > 30) continue;
+        const secs = Math.ceil(st.secondsToEvent);
+        return st.stopped
+          ? ` · ${line.label} boarding — step aboard (${secs}s)`
+          : ` · ${line.label} arriving in ${secs}s`;
+      }
+      return '';
     };
 
     // 7. Player-Only Activation Lifecycle (Audio, HUD, Keyboard Controls — cleaned up on room exit!)
@@ -292,6 +357,8 @@ export default defineRoom('eric-hopper-nighthawks', {
 
       // Update unified 3-PointLight zone-pooled rig, barber pole & rotating lighthouse Fresnel beam
       arch.updateLighting(sampledLight, focusPos, elapsed);
+      const eye = player?.camera.position ?? focusPos;
+      if (eye) weather.update(eye, wetLights, sampledLight.lampFactor);
 
       // Update multi-level 1940s trains, 6 vintage vehicle classes & 18 golden secret halos
       transit.update(elapsed, storyState.foundSecretIds);
@@ -313,35 +380,16 @@ export default defineRoom('eric-hopper-nighthawks', {
             lastPlayerPos.copy(player.position);
           } else if (player.inputEnabled) {
             idleSeconds += clampedDt;
-            if (idleSeconds >= IDLE_BOOK_WANDER_SECONDS) {
+            // Don't start the idle tour while riding a train or streetcar (release would strand the rider).
+            const riding = rideableFloorUnder(player.position.x, player.position.y, player.position.z);
+            if (idleSeconds >= IDLE_BOOK_WANDER_SECONDS && !riding) {
               startBookWander();
             }
           }
         }
       } else {
-        // Smoothly glide camera along WOVEN_THREAD_PATH turning literary anthology pages automatically!
-        const fullLoopSeconds = WOVEN_THREAD_PATH.length * BOOK_WANDER_SECONDS_PER_PAGE;
-        bookThreadT = (bookThreadT + clampedDt / fullLoopSeconds) % 1;
-        const pose = sampleWovenThreadPose(bookThreadT);
-
-        player.camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
-        camLookTarget.set(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2]);
-
-        // Apply subtle user look-around offset if the user pans the mouse during Book-Wander
-        if (Math.abs(bookLookYaw) > 1e-3 || Math.abs(bookLookPitch) > 1e-3) {
-          camForward.subVectors(camLookTarget, player.camera.position).normalize();
-          camRight.crossVectors(camForward, worldUp).normalize();
-          camForward
-            .applyAxisAngle(worldUp, bookLookYaw)
-            .applyAxisAngle(camRight, bookLookPitch);
-          camLookTarget.copy(player.camera.position).addScaledVector(camForward, 12);
-        }
-        player.camera.lookAt(camLookTarget);
-
-        if (pose.waypointIndex !== lastBookPageIndex) {
-          lastBookPageIndex = pose.waypointIndex;
-          audio?.playJazzChime('page');
-        }
+        // Walk the citizen's continuous route (no cuts): streets, interiors, bridges, tunnels, subway.
+        walker?.step(clampedDt, player.camera, bookLookYaw, bookLookPitch);
       }
 
       // Check Noir Storyline objective & 18 Hidden Hopper Secret discoveries
@@ -351,10 +399,8 @@ export default defineRoom('eric-hopper-nighthawks', {
       checkStoryStepProximity(storyState, px, py, pz);
       checkSecretDiscovery(storyState, px, py, pz);
 
-      const chime = consumePendingChime(storyState);
-      if (chime !== 'none') {
-        audio?.playJazzChime(chime);
-      }
+      // Story progress is silent now (no bell/ring chimes); just drain the queue.
+      consumePendingChime(storyState);
 
       // Update Web Audio ambience & throttled Museum HUD (at ~8 Hz for zero DOM overhead!)
       hudRefreshAccum += clampedDt;
@@ -376,11 +422,23 @@ export default defineRoom('eric-hopper-nighthawks', {
             )
           : null;
 
-        const bookPageIdx = lastBookPageIndex >= 0 ? lastBookPageIndex : 0;
-        const activeBookPage = storyState.chroniclePages[bookPageIdx] ?? null;
+        // During idle mode the "page" is the current beat of the citizen's day.
+        let activeBookPage: AnthologyPage | null = null;
+        if (walker) {
+          const day = walker.day;
+          const beat = walker.beatIndex >= 0 ? day.beats[walker.beatIndex] : null;
+          activeBookPage = {
+            pageNumber: Math.max(1, walker.beatIndex + 1),
+            kind: 'chapter',
+            title: `${day.name} · ${day.role}`,
+            subtitle: 'A Day in the Life',
+            body: beat?.text ?? day.summary,
+            timestampSec: 0,
+          };
+        }
 
         hud?.update({
-          district: getDistrictName(sampleX, sampleY, sampleZ),
+          district: getDistrictName(sampleX, sampleY, sampleZ) + transitHint(sampleX, sampleY, sampleZ),
           elevationM: sampleY,
           lightPhase: sampledLight.phase,
           storyline: activeLine,
@@ -407,6 +465,9 @@ export default defineRoom('eric-hopper-nighthawks', {
       transit.bag.dispose();
       arch.bag.dispose();
       kit?.dispose();
+      clearRideableFloors();
+      wayfinding.dispose();
+      weather.dispose();
       textures.dispose();
       root.clear();
     });

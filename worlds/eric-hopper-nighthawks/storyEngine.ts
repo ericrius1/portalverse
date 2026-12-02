@@ -1,4 +1,5 @@
 import type { Vec3Tuple } from '@portalverse/core/types';
+import { HELIX_BELL } from './terrain';
 import {
   EL_TRAIN_Y,
   FLOOR_2_Y,
@@ -149,7 +150,7 @@ export const NOIR_STORYLINES: ReadonlyArray<NoirStoryline> = [
         id: 'lk-3-helix',
         title: 'Ascend the Art Deco Brass Helix',
         locationLabel: 'Art Deco Brass Grand Hotel Helix (36 m)',
-        target: [15.5, 36.0, -2.0],
+        target: [HELIX_BELL[0], HELIX_BELL[1], HELIX_BELL[2]],
         radius: 10.5,
         clueText: 'Salt wind whistles down the bronze shaft from the coastal boardwalk toward the Lighthouse Spiral.',
         completionNote: 'Cross the 58 m coastal boardwalk and climb the Marble & Cedar Spiral to 165 m.',
