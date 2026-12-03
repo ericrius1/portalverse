@@ -17,7 +17,9 @@ import {
   livePortalSlots,
 } from '../portal/roomLayout';
 import { RoomInstance } from './RoomInstance';
+import { rendererDevice } from './gpuLayers';
 import { requestSharedDevice } from './gpuDevice';
+import { PORTAL_SHAPE_EXTENT } from './portalMetaballs';
 import { PortalPreviews } from './PortalPreviews';
 import { PortalRipplePass } from './PortalRipplePass';
 import type { Heading } from './roomWindow';
@@ -47,7 +49,30 @@ export interface OverlaySceneView {
   render: (renderer: THREE.WebGPURenderer, aspect: number) => void;
 }
 
+export interface DriverContext {
+  dt: number;
+  elapsed: number;
+  roomId: string;
+  sampleSurfaceHeight: (x: number, z: number) => number;
+  exitPortalPosition?: readonly number[];
+}
+interface CameraOffset { vertical: number; lateral: number; roll: number; pitch: number }
+export interface CameraDriver {
+  step(context: DriverContext): { x: number; y: number; z: number; yaw: number; pitch: number; offset?: CameraOffset };
+  portalShapeTime?(roomId: string, elapsed: number): number | undefined;
+  onPortalCrossed?(from: string, to: string): void;
+}
+interface SteppedNodeFrame {
+  frameId: number;
+  time: number;
+  deltaTime: number;
+  lastTime: number;
+  update(): void;
+}
 export interface WorldEngineCallbacks {
+  catalog?: readonly WorldManifest[];
+  manualClock?: boolean;
+  strictCapture?: boolean;
   loadLocalWorld?: (id: string) => Promise<WorldModule> | undefined;
   onWorldLoaded?: (manifest: WorldManifest) => void;
   onPortalPromoted?: (manifest: WorldManifest) => void;
@@ -130,6 +155,10 @@ export class WorldEngine {
   );
   private readonly warpCircleMaterial = new THREE.LineBasicMaterial({ color: '#facc15' });
 
+  private readonly portalViewProjection = new THREE.Matrix4();
+  private readonly portalFrustum = new THREE.Frustum();
+  private readonly portalCullSphere = new THREE.Sphere();
+
   private currentManifest: WorldManifest | null = null;
   private dynamicPortals: PortalVisualHandle[] = [];
   private transitPortal?: ActiveTransit;
@@ -168,7 +197,14 @@ export class WorldEngine {
   private animFrameId = 0;
   private lastTime = 0;
   private elapsed = 0;
+  private ownedDevice?: GPUDevice;
   private running = false;
+  private driver: CameraDriver | null = null;
+  private driverOffset?: CameraOffset;
+  private manualFrame?: SteppedNodeFrame;
+  private restoreClock?: () => void;
+  private stepping = false;
+  private fixedViewport?: { width: number; height: number; pixelRatio: number };
   private viewportWidth = 0;
   private viewportHeight = 0;
   private viewportPixelRatio = 0;
@@ -206,6 +242,9 @@ export class WorldEngine {
     this.renderer = new THREE.WebGPURenderer({ antialias: this.performanceProfile.antialias });
     if (callbacks.loadLocalWorld) {
       this.previews = new PortalPreviews(this.renderer, callbacks.loadLocalWorld, {
+        catalog: callbacks.catalog,
+        strictCapture: callbacks.strictCapture,
+        portalShapeTime: (id, elapsed) => this.driver?.portalShapeTime?.(id, elapsed),
         windowRadius: this.performanceProfile.roomWindowRadius,
         maxLivePortals: this.performanceProfile.maxLivePortals,
         renderFarPortals: this.performanceProfile.renderFarPortals,
@@ -261,7 +300,7 @@ export class WorldEngine {
       turnToFace: target => this.avatar.turnToFace(target),
       holdPosition: this.avatar.holdPosition.bind(this.avatar),
       get grounded() { return engine.avatar.getMotionState().grounded; },
-      get inputEnabled() { return !engine.inputLocked && !engine.fallen && !engine.transitPortal; },
+      get inputEnabled() { return !engine.driver && !engine.inputLocked && !engine.fallen && !engine.transitPortal; },
     };
     this.frameMotion = {
       previousFeet: this.previousFeet,
@@ -287,12 +326,121 @@ export class WorldEngine {
     // One device for Three.js and every room's own WebGPU code (ctx.gpu, ctx.addGpuLayer).
     const device = await requestSharedDevice();
     const backend = (this.renderer as unknown as { backend: { parameters?: { device?: GPUDevice } } }).backend;
-    if (device && backend.parameters) backend.parameters.device = device;
+    if (device && backend.parameters) {
+      this.ownedDevice = device;
+      backend.parameters.device = device;
+    }
     await this.renderer.init();
     this.syncViewportSize(true);
     this.running = true;
     this.lastTime = performance.now();
-    this.loop(this.lastTime);
+    if (this.callbacks.manualClock) this.setManualStepping(true);
+    else this.loop(this.lastTime);
+  }
+
+  get simulationTime() { return this.elapsed; }
+
+  private get portalTime() {
+    return this.manualFrame ? this.elapsed : performance.now() / 1000;
+  }
+
+  getRenderBackendInfo() {
+    const device = rendererDevice(this.renderer);
+    return { isWebGPU: !!device, backendName: device ? 'WebGPU' : 'WebGL2',
+      isFallbackAdapter: device?.adapterInfo?.isFallbackAdapter ?? null };
+  }
+
+  setManualStepping(enabled: boolean): void {
+    if (enabled === Boolean(this.manualFrame)) return;
+    if (this.stepping) throw new Error('Wait for the current frame to finish');
+    if (enabled) {
+      // Three r187 also calls update() from compileAsync and its own internal RAF.
+      const frame = (this.renderer as unknown as { _nodes?: { nodeFrame: SteppedNodeFrame } })._nodes?.nodeFrame;
+      if (!frame || typeof frame.update !== 'function') throw new Error('Three.js node clock is unavailable');
+      cancelAnimationFrame(this.animFrameId);
+      const update = frame.update;
+      frame.update = () => {};
+      if (!this.elapsed) frame.frameId = 0;
+      frame.time = this.elapsed;
+      frame.deltaTime = 0;
+      this.manualFrame = frame;
+      this.restoreClock = () => { frame.update = update; frame.lastTime = performance.now(); };
+    } else {
+      this.restoreClock?.();
+      this.restoreClock = undefined;
+      this.manualFrame = undefined;
+      this.lastTime = performance.now();
+      if (this.running) this.animFrameId = requestAnimationFrame(this.loop);
+    }
+  }
+
+  setFixedViewport(width: number, height: number, pixelRatio = 1): void {
+    this.fixedViewport = { width, height, pixelRatio };
+    this.syncViewportSize(true);
+  }
+
+  clearFixedViewport(): void {
+    this.fixedViewport = undefined;
+    this.syncViewportSize(true);
+  }
+
+  setCameraDriver(driver: CameraDriver | null): void {
+    this.driver = driver;
+    this.driverOffset = undefined;
+    this.avatar.setInputLocked(!!driver || this.inputLocked || this.fallen);
+    if (!driver || !this.room) return;
+    this.avatar.setFirstPerson(true);
+    this.applyDrivenPose(0);
+    this.applyCameraOffset();
+    // Placement is a teleport. The first simulation sample starts here.
+    this.previousFeet.copy(this.avatar.position);
+    this.previousCamera.copy(this.camera.position);
+    this.skipNextSpeedSample = true;
+  }
+
+  private applyDrivenPose(dt: number): void {
+    const room = this.room!;
+    const pose = this.driver!.step({ dt, elapsed: this.elapsed, roomId: room.module.manifest.id,
+      sampleSurfaceHeight: (x, z) => this.avatar.sampleSurfaceHeight(x, z),
+      exitPortalPosition: room.portals.find(h => h.portal.id === 'exit')?.portal.position });
+    this.avatar.position.set(pose.x, pose.y, pose.z);
+    this.avatar.yaw = pose.yaw;
+    this.avatar.pitch = pose.pitch;
+    this.avatar.syncRigTransform(this.elapsed);
+    this.avatar.snapCameraToTarget();
+    this.driverOffset = pose.offset;
+  }
+
+  private applyCameraOffset(): void {
+    if (!this.driver) return;
+    this.avatar.snapCameraToTarget();
+    const offset = this.driverOffset;
+    if (offset) {
+      this.camera.position.y += offset.vertical;
+      this.camera.translateX(offset.lateral);
+      this.camera.rotateX(offset.pitch);
+      this.camera.rotateZ(offset.roll);
+    }
+    this.syncPortalFrustum();
+  }
+
+  async stepFrame(dt: number, beforeDraw?: () => Promise<void>): Promise<void> {
+    const clock = this.manualFrame;
+    if (!this.running || !clock || this.stepping) throw new Error('Manual stepping requires an idle initialized engine');
+    if (!Number.isFinite(dt) || dt < 0) throw new Error('Invalid frame duration');
+    this.stepping = true;
+    try {
+      clock.frameId++;
+      clock.time = this.elapsed + dt;
+      clock.deltaTime = dt;
+      this.advanceFrame(dt);
+      if (this.room) await this.previews?.waitForVisibleRooms(this.room, this.elapsed);
+      await beforeDraw?.();
+      this.drawFrame();
+      await rendererDevice(this.renderer)?.queue.onSubmittedWorkDone();
+    } finally {
+      this.stepping = false;
+    }
   }
 
   /** True when a full-screen overlay 3D view (e.g. Cosmic Meta View) is rendering instead of the active room. */
@@ -321,7 +469,7 @@ export class WorldEngine {
 
   setInputLocked(locked: boolean): void {
     this.inputLocked = locked;
-    this.avatar.setInputLocked(locked || this.fallen);
+    this.avatar.setInputLocked(locked || this.fallen || !!this.driver);
   }
 
   /** True while the player has fallen out of the room and is waiting to respawn. */
@@ -339,7 +487,7 @@ export class WorldEngine {
     if (!this.fallen) return;
     this.fallen = false;
     this.walkThrough = undefined;
-    this.avatar.setInputLocked(this.inputLocked);
+    this.avatar.setInputLocked(this.inputLocked || !!this.driver);
     this.avatar.applySpawn(this.respawnPoint);
     this.skipNextSpeedSample = true;
     this.callbacks.onFallChange?.(false);
@@ -421,7 +569,7 @@ export class WorldEngine {
     const source = this.getAllPortals().find(p => p.portal === options?.fromPortal);
     const id = typeof world === 'string' ? world : world.manifest.id;
     const cached = this.previews?.travelTo(id);
-    const mounting = cached ?? (typeof world === 'string' ? undefined : RoomInstance.mount(world, this.renderer));
+    const mounting = cached ?? (typeof world === 'string' ? undefined : RoomInstance.mount(world, this.renderer, this.callbacks.catalog));
     if (!mounting) throw new Error(`No local loader for room "${id}"`);
     const room = await mounting;
     if (sequence !== this.mountSequence) {
@@ -439,6 +587,9 @@ export class WorldEngine {
 
   /** Wait for the next (exit) and previous (entrance) rooms; the rest of the window loads behind them. */
   preloadAdjacentRooms(): Promise<void> {
+    if (this.callbacks.strictCapture && this.room && this.previews) {
+      return this.previews.waitForVisibleRooms(this.room, this.elapsed);
+    }
     return this.adjacentReady;
   }
 
@@ -471,6 +622,7 @@ export class WorldEngine {
     }
     // Pre-compile the equipped local avatar rig behind the loading gate even while in FPS so
     // the first switch to 3rd person never stalls on WebGPU shader/pipeline compilation.
+    if (this.callbacks.strictCapture) return;
     await Promise.race([
       this.warmUpLocalAvatar(),
       new Promise<void>((resolve) => setTimeout(resolve, 3500)),
@@ -676,7 +828,7 @@ export class WorldEngine {
     this.respawnPoint = { ...arrival, position: [...arrival.position], flying: false };
     if (this.fallen) {
       this.fallen = false;
-      this.avatar.setInputLocked(this.inputLocked);
+      this.avatar.setInputLocked(this.inputLocked || !!this.driver);
       this.callbacks.onFallChange?.(false);
     }
 
@@ -707,16 +859,16 @@ export class WorldEngine {
       this.skipNextSpeedSample = true;
     }
 
-    room.activate(portal => this.requestPortalEntry(portal), this.playerView, spawnId);
+    room.activate(portal => this.requestPortalEntry(portal), this.playerView, spawnId, this.callbacks.strictCapture ? 'capture' : 'play');
 
     // Move the room window: neighbours load immediately so transitions never stall
     this.adjacentReady = this.previews?.syncPinnedForRoom(room, heading, !prevRoom) ?? Promise.resolve();
     // Pre-compile the local avatar rig for the newly installed room's lighting/shadows
     // so switching from FPS to 3rd person in any room never hitches.
-    void this.warmUpLocalAvatar();
+    if (!this.callbacks.strictCapture) void this.warmUpLocalAvatar();
 
     // Brief portal reentry grace period so players don't immediately re-trigger a portal at spawn
-    this.portalCooldownUntil = performance.now() + 900;
+    this.portalCooldownUntil = this.portalTime + .9;
 
     if (extraPortals?.length) {
       this.setDynamicPortals(extraPortals);
@@ -740,7 +892,9 @@ export class WorldEngine {
         this.previews!.fillsView(handle.aperture, this.lastRenderedCamera));
     }
     this.mountSequence++;
+    const previousId = this.room!.module.manifest.id;
     this.installRoom(room, portal.targetSpawnId, headingThrough(portal), handle.useFullOrientation ? undefined : { portal, side: sideSign });
+    this.driver?.onPortalCrossed?.(previousId, room.module.manifest.id);
     this.callbacks.onPortalPromoted?.(room.module.manifest);
     return true;
   }
@@ -750,8 +904,8 @@ export class WorldEngine {
    * smoothly walk the character through the circular opening with the camera following.
    */
   private requestPortalEntry(portal: PortalDefinition): void {
-    const now = performance.now();
-    if (now < this.portalCooldownUntil) return;
+    const now = this.portalTime;
+    if (this.driver || now < this.portalCooldownUntil) return;
     if (portal.remoteUrl) {
       this.triggerPortal(portal, false);
       return;
@@ -810,9 +964,9 @@ export class WorldEngine {
   }
 
   private triggerPortal(portal: PortalDefinition, crossed = false): boolean {
-    const now = performance.now();
+    const now = this.portalTime;
     if (!this.callbacks.onPortalEnter || now < this.portalCooldownUntil) return false;
-    this.portalCooldownUntil = now + 1500;
+    this.portalCooldownUntil = now + 1.5;
     this.callbacks.onPortalEnter(portal, crossed);
     return true;
   }
@@ -867,6 +1021,32 @@ export class WorldEngine {
     });
   }
 
+  private syncPortalFrustum(): void {
+    this.camera.updateMatrixWorld();
+    this.portalViewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.portalFrustum.setFromProjectionMatrix(this.portalViewProjection, this.camera.coordinateSystem);
+  }
+
+  private updatePortalVisual(handle: PortalVisualHandle, dt: number): void {
+    const shapeTime = this.room && this.driver?.portalShapeTime?.(this.room.module.manifest.id, this.elapsed);
+    handle.aperture.updateWorldMatrix(true, false);
+    if (handle.advanceWhileHidden) {
+      const sphere = this.portalCullSphere;
+      handle.aperture.getWorldPosition(sphere.center);
+      const scale = Math.max(handle.aperture.scale.x, handle.aperture.scale.y, handle.aperture.scale.z);
+      const currentRadius = (handle.aperture.geometry.boundingSphere?.radius ?? 0) * scale;
+      // Organic variants can grow buds beyond their last drawn bounds while off-screen, as far as
+      // the corners of their square field grid.
+      const maxShapeRadius = PORTAL_SHAPE_EXTENT * Math.SQRT2 * scale;
+      sphere.radius = Math.max(currentRadius, maxShapeRadius, (handle.openingRadius ?? PORTAL_RADIUS) + 0.4);
+      if (!this.portalFrustum.intersectsSphere(sphere)) {
+        handle.advanceWhileHidden(this.elapsed, shapeTime);
+        return;
+      }
+    }
+    handle.update?.(dt, this.elapsed, shapeTime);
+  }
+
   /** Dispose a room, including the snapshot materials previews attached to its portals. */
   private disposeRoom(room: RoomInstance): void {
     if (this.previews) this.previews.disposeRoom(room);
@@ -895,6 +1075,11 @@ export class WorldEngine {
 
     const dt = Math.min((now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
+    this.advanceFrame(dt);
+    this.drawFrame();
+  };
+
+  private advanceFrame(dt: number): void {
     this.elapsed += dt;
 
     if (this.overlayView) {
@@ -903,14 +1088,16 @@ export class WorldEngine {
         this.syncViewportSize();
       }
       this.overlayView.update(dt, this.elapsed);
-      this.overlayView.render(this.renderer, this.camera.aspect);
       return;
     }
 
+    const now = this.portalTime;
     this.previousFeet.copy(this.avatar.position);
     this.previousCamera.copy(this.camera.position);
 
-    if (this.walkThrough) {
+    if (this.driver && this.room) {
+      this.applyDrivenPose(dt);
+    } else if (this.walkThrough) {
       const wt = this.walkThrough;
       const feetLocal = wt.handle.group.worldToLocal(this.scratchVecA.copy(this.avatar.position));
       const approaching = feetLocal.z * wt.sideSign > 0.2 && Math.abs(feetLocal.x) > 1.4;
@@ -938,7 +1125,7 @@ export class WorldEngine {
       this.avatar.pitch += (-0.12 - this.avatar.pitch) * Math.min(1, dt * 6);
       this.avatar.update(dt, this.elapsed, true);
 
-      if (now - wt.startedAt > 6000) {
+      if (now - wt.startedAt > 6) {
         this.walkThrough = undefined;
       }
     } else {
@@ -973,6 +1160,7 @@ export class WorldEngine {
       this.avatar.position.z,
     );
 
+    this.syncPortalFrustum();
     for (const handle of portals) {
       let dist: number;
       if (handle.triggerYRange) {
@@ -989,7 +1177,7 @@ export class WorldEngine {
       }
       const prox01 = THREE.MathUtils.clamp(1 - (dist - handle.triggerRadius) / 9.0, 0, 1);
       handle.setProximity?.(prox01);
-      handle.update?.(dt, this.elapsed);
+      this.updatePortalVisual(handle, dt);
 
       if (dist < closestDist && canOfferPortalPrompt(handle, this.avatar.position, this.avatar.yaw)) {
         closestDist = dist;
@@ -999,7 +1187,9 @@ export class WorldEngine {
       // Detect the character, or the chase camera when backing in, entering a portal opening
       if (!this.inputLocked && !this.transitPortal) {
         const reach = Math.max(GATE_WIDTH, (handle.openingRadius ?? PORTAL_RADIUS) * 2) + 2;
-        const ready = (handle.transferAtThreshold || now >= this.portalCooldownUntil) && dist < reach;
+        // A fast directed walk can traverse a short warp room inside the arrival cooldown.
+        const drivenExit = this.driver && handle.portal.id === 'exit';
+        const ready = (drivenExit || handle.transferAtThreshold || now >= this.portalCooldownUntil) && dist < reach;
         if (handle.passage) {
           const start = beginCrossing(handle, this.frameMotion, this.avatar.firstPerson);
           if (start?.by === 'feet' && ready) {
@@ -1048,8 +1238,10 @@ export class WorldEngine {
           portals = this.getAllPortals();
           this.transitAvatarPos.copy(this.avatar.position);
           this.room?.update(0, this.elapsed);
-          for (const h of portals) h.update?.(0, this.elapsed);
+          this.syncPortalFrustum();
+          for (const h of portals) this.updatePortalVisual(h, 0);
         } else {
+          if (this.callbacks.strictCapture) throw new Error(`Destination not ready for crossing: ${handle.portal.targetWorldId}`);
           this.triggerPortal(handle.portal, true);
         }
       }
@@ -1078,7 +1270,6 @@ export class WorldEngine {
     const moveNorm = THREE.MathUtils.clamp(this.smoothedSpeed / RUN_SPEED, 0, 1);
     this.frameWarp = warp;
     this.frameMoveNorm = moveNorm;
-    this.ripplePass.update(dt, this.elapsed, warp, moveNorm);
     if (this.warpZones.visible) this.syncWarpZones(portals);
 
     this.avatar.updateCameraVisibility();
@@ -1086,7 +1277,15 @@ export class WorldEngine {
     this.transitAvatarState.visible = !this.avatar.firstPerson;
     this.currentFramePortals = portals;
     this.currentFrameDt = dt;
+  }
 
+  private drawFrame(): void {
+    if (this.overlayView) {
+      this.overlayView.render(this.renderer, this.camera.aspect);
+      return;
+    }
+    this.applyCameraOffset();
+    this.ripplePass.update(this.currentFrameDt, this.elapsed, this.frameWarp, this.frameMoveNorm);
     // Self-heal viewport/camera aspect after initial mobile layout or silent webview resizes
     // (every frame during the first 2s after startup, then periodically ~4 Hz).
     if (this.elapsed < 2.0 || ++this.viewportCheckFrames >= 15) {
@@ -1104,9 +1303,13 @@ export class WorldEngine {
       this.renderer.setRenderTarget(null);
       this.renderMainPass();
     }
-  };
+  }
 
   private measureViewport() {
+    if (this.fixedViewport) {
+      const { width, height } = this.fixedViewport;
+      return { width, height, aspect: width / height };
+    }
     const vv = window.visualViewport;
     return resolveViewportSize({
       containerWidth: this.container.clientWidth,
@@ -1120,7 +1323,7 @@ export class WorldEngine {
 
   private syncViewportSize(force = false): void {
     const { width, height, aspect } = this.measureViewport();
-    const dpr = resolvePixelRatio(window.devicePixelRatio, this.performanceProfile.maxPixelRatio);
+    const dpr = this.fixedViewport?.pixelRatio ?? resolvePixelRatio(window.devicePixelRatio, this.performanceProfile.maxPixelRatio);
     if (
       !force &&
       !needsViewportSync(
@@ -1180,7 +1383,8 @@ export class WorldEngine {
     }
   };
 
-  dispose(): void {
+  dispose(): Promise<void> {
+    this.restoreClock?.();
     this.mountSequence++;
     this.running = false;
     this.overlayView = null;
@@ -1215,6 +1419,10 @@ export class WorldEngine {
     this.warpCircleMaterial.dispose();
     this.transitRig.dispose();
     this.avatar.dispose();
-    void previewsCleared.then(() => this.renderer.dispose());
+    return previewsCleared.then(() => this.renderer.dispose()).finally(() => {
+      // Three leaves an externally supplied device to its owner.
+      this.ownedDevice?.destroy();
+      this.ownedDevice = undefined;
+    });
   }
 }

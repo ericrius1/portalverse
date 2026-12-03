@@ -21,3 +21,7 @@ tools/npcs/renders/
 tools/npcs/textures/
 tools/starlight_pavilion/renders/
 tools/starlight_pavilion/textures/
+
+# Local walking-loop renders
+/out/
+/.cache/

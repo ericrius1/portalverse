@@ -1,7 +1,7 @@
 import { sessionCatalog } from '../portal/sessionCatalog';
 import { routeGates, threshold, SIDE_PORTALS } from '../portal/roomLayout';
 import * as THREE from 'three/webgpu';
-import type { FallSettings, RoomCollider, WalkBounds, PlatformCollider, PlayerView, PortalDefinition, PortalVisualHandle, SpawnPoint, TerrainHeight, WorldModule } from '../types';
+import type { FallSettings, RoomCollider, WalkBounds, PlatformCollider, PlayerView, PortalDefinition, PortalVisualHandle, SpawnPoint, TerrainHeight, WorldManifest, WorldModule } from '../types';
 import { createArchwayPortal } from './PortalMesh';
 import { breathe } from './breathe';
 import { GpuLayerCompositor, rendererDevice } from './gpuLayers';
@@ -46,7 +46,7 @@ export class RoomInstance {
 
   private constructor(readonly module: WorldModule) {}
 
-  static async mount(module: WorldModule, renderer: THREE.WebGPURenderer): Promise<RoomInstance> {
+  static async mount(module: WorldModule, renderer: THREE.WebGPURenderer, catalog: readonly WorldManifest[] = sessionCatalog.worlds): Promise<RoomInstance> {
     const room = new RoomInstance(module);
     const register = (handle: PortalVisualHandle) => {
       room.scene.add(handle.group);
@@ -107,7 +107,7 @@ export class RoomInstance {
       });
       for (const link of links) register(createArchwayPortal(link, { passage: true }));
       if (!room.routeGatesDisabled) {
-        for (const gate of routeGates(module.manifest.id, sessionCatalog.worlds)) {
+        for (const gate of routeGates(module.manifest.id, catalog)) {
           const end = gate.id as 'entrance' | 'exit';
           const custom = routeGateBuilders.get(end);
           if (custom) {
@@ -145,7 +145,7 @@ export class RoomInstance {
   }
 
   /** Make this the room the player is in and start its player-only behavior. */
-  activate(enter: (portal: PortalDefinition) => void, player: PlayerView | null = null, arrivalPortalId?: string): void {
+  activate(enter: (portal: PortalDefinition) => void, player: PlayerView | null = null, arrivalPortalId?: string, mode: 'play' | 'capture' = 'play'): void {
     this.enter = enter;
     this.player = player;
     if (this.active) return;
@@ -156,6 +156,9 @@ export class RoomInstance {
       this.revealArrival = arrivalPortalId;
       for (const portal of this.portals) portal.setRevealScale?.(portal.portal.id === arrivalPortalId ? 1 : this.portalReveal.initialScale);
     }
+    // A silent capture needs the active scene, player pose and simulation updates.
+    // Player-only callbacks can start real-time audio or attach controls to the studio.
+    if (mode === 'capture') return;
     for (const fn of this.activation) {
       try {
         const cleanup = fn();

@@ -275,7 +275,8 @@ export default defineRoom('fishpond', {
     const fPos = frondGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < fPos.count; i++) {
       const y = fPos.getY(i) + 2.2; // 0..4.4
-      const t = y / 4.4;
+      // Float32 vertices can put the bottom edge just below zero before the fractional power.
+      const t = THREE.MathUtils.clamp(y / 4.4, 0, 1);
       const taper = Math.sin(Math.pow(t, 0.7) * Math.PI);
       fPos.setX(i, fPos.getX(i) * (0.25 + 0.85 * taper));
       fPos.setY(i, y);

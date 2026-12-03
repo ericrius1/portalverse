@@ -66,15 +66,16 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
   const feet = new THREE.Vector3(), hit = new THREE.Vector3();
   const localEye = new THREE.Vector3();
   const head = new THREE.Euler(0, 0, 0, 'YXZ');
-  let settling: { eye: THREE.Vector3; rotation: THREE.Quaternion; elapsed: number; onArrival: () => void } | undefined;
+  let settling: { eye: THREE.Vector3; rotation: THREE.Quaternion; elapsed: number; onArrival?: () => void } | undefined;
   let hovered = false;
   let carIndex = 0;
   let release: ((easeSeconds?: number) => void) | undefined;
-  let releaseInspection: (() => void) | undefined;
+  let releaseInspection: ((easeSeconds?: number) => void) | undefined;
   let atBookTable = false;
   let closeReader: (() => void) | undefined;
   let centerYaw = 0;
   let prompt: HTMLDivElement | undefined;
+  let promptAction: 'book' | 'stand' | null = null;
 
   function aimFromPointer(camera: THREE.PerspectiveCamera) {
     if (document.pointerLockElement === canvas) {
@@ -95,9 +96,7 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
     return !!book.hitCover(raycaster);
   }
 
-  function pick() {
-    const player = ctx.player;
-    if (!player?.inputEnabled || !player.grounded || !inside() || !aimFromPointer(player.camera)) return null;
+  function raycastFurniture(player: PlayerView) {
     const car = carLocal(player.position.z).car;
     carIndex = car + 1;
     const group = cars[carIndex];
@@ -105,7 +104,13 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
     inverse.copy(group.matrixWorld).invert();
     carRay.copy(raycaster.ray).applyMatrix4(inverse);
     feet.copy(player.position).applyMatrix4(inverse);
-    const seat = pickWindowSeat(carRay, feet, hit);
+    return pickWindowSeat(carRay, feet, hit);
+  }
+
+  function pick() {
+    const player = ctx.player;
+    if (!player?.inputEnabled || !player.grounded || !inside() || !aimFromPointer(player.camera)) return null;
+    const seat = raycastFurniture(player);
     if (carIndex === 1) {
       const cover = book.hitCover(raycaster);
       if (cover && Math.hypot(player.position.x - cover.point.x, player.position.z - cover.point.z) <= REACH) {
@@ -114,6 +119,15 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       }
     }
     return seat;
+  }
+
+  function captureView(camera: THREE.PerspectiveCamera) {
+    const car = cars[carIndex];
+    return {
+      eye: car.worldToLocal(camera.position.clone()),
+      rotation: car.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(camera.quaternion),
+      elapsed: 0,
+    };
   }
 
   function updateHeldCamera(camera: THREE.PerspectiveCamera, dt: number) {
@@ -131,7 +145,7 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
     group.localToWorld(camera.position);
     camera.quaternion.premultiply(group.quaternion);
     camera.updateMatrixWorld();
-    if (move && !settling) move.onArrival();
+    if (move && !settling) move.onArrival?.();
   }
 
   ctx.onUpdate((dt) => {
@@ -146,8 +160,11 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
     }
     const target = release ? null : pick();
     const visible = !!player?.inputEnabled && !!(release || target);
+    const bookPrompt = visible && release ? onBook() : false;
+    promptAction = visible && release ? (bookPrompt ? 'book' : 'stand') : null;
     prompt.classList.toggle('hidden', !visible);
-    const message = target === 'book' ? 'Press E to examine The Bottle Imp' : onBook() ? 'Click to pick up The Bottle Imp' : release ? 'Press E to stand up' : 'Press E to sit down';
+    prompt.style.pointerEvents = promptAction ? 'auto' : 'none';
+    const message = target === 'book' ? 'Press E to examine The Bottle Imp' : bookPrompt ? 'Press E or tap to pick up The Bottle Imp' : release ? 'Press E to stand up' : 'Press E to sit down';
     if (visible && prompt.textContent !== message) prompt.textContent = message;
   });
 
@@ -159,12 +176,28 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
     prompt.style.bottom = '112px';
     prompt.setAttribute('role', 'status');
     document.body.append(prompt);
+    const events = new AbortController();
+    const { signal } = events;
+    const capture = { capture: true, signal };
+    const actFromPrompt = (e: Event) => {
+      const player = ctx.player;
+      if (!release || closeReader || !inside() || !player?.inputEnabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (promptAction === 'book') showBook(player);
+      else if (promptAction === 'stand') release(SEAT_SETTLE_SECONDS);
+    };
+    prompt.addEventListener('click', actFromPrompt);
+    const isSceneTarget = (target: EventTarget | null) =>
+      target === canvas || (target instanceof HTMLElement && target.id === 'mobile-look-zone');
     const move = (e: PointerEvent) => {
-      hovered = e.target === canvas;
+      if (e.target === prompt) return;
+      hovered = isSceneTarget(e.target);
       cursor.set(e.clientX, e.clientY);
     };
     const leave = () => { hovered = false; };
     const sit = (player: PlayerView, side: number, bayZ: number, bench: number) => {
+      settling = captureView(player.camera);
       atBookTable = carIndex === 1 && side === 1 && bayZ === BOOK_BAY;
       const f = bench || (feet.z >= bayZ ? 1 : -1);
       // Bias the arc toward the facing bench. One end looks into the saloon, the other along the glass.
@@ -177,10 +210,10 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
         head.x = THREE.MathUtils.clamp(head.x + dpitch, -1.40, 1.25);
       }, () => { settling = undefined; closeReader?.(); release = undefined; atBookTable = false; });
     };
-    const endInspectionHold = () => {
+    const endInspectionHold = (easeSeconds = 0) => {
       const end = releaseInspection;
       releaseInspection = undefined;
-      end?.();
+      end?.(easeSeconds);
     };
     const showBook = (player: PlayerView, takeSeat?: () => void) => {
       closeReader = openReader(book, canvas, event => {
@@ -189,26 +222,26 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
         return player && aimFromPointer(player.camera) ? book.pageUnderRay(raycaster) : 0;
       }, () => {
         closeReader = undefined;
-        endInspectionHold();
+        endInspectionHold(SEAT_SETTLE_SECONDS);
       }, onArrival => {
         // Capture the rendered view before changing holds, which restores the standing camera.
-        const group = cars[carIndex];
-        const eye = group.worldToLocal(player.camera.position.clone());
-        const rotation = group.quaternion.clone().invert().multiply(player.camera.quaternion);
+        const view = captureView(player.camera);
         takeSeat?.();
         const forward = localEye.z > BOOK_BAY ? 0 : Math.PI;
         centerYaw = forward;
         head.set(0, forward, 0);
-        settling = { eye, rotation, elapsed: 0, onArrival };
+        settling = { ...view, onArrival };
         updateHeldCamera(player.camera, 0);
-      }, !!takeSeat);
+      }, !!takeSeat, (dx, dy) => {
+        head.y = THREE.MathUtils.clamp(head.y - dx * .0055, centerYaw - Math.PI / 2, centerYaw + Math.PI / 2);
+        head.x = THREE.MathUtils.clamp(head.x - dy * .0045, -1.40, 1.25);
+      });
     };
     const examine = (player: PlayerView) => {
-      const group = cars[1];
+      const view = captureView(player.camera);
       const nearestBench = feet.z >= BOOK_BAY ? 1 : -1;
-      localEye.copy(feet);
-      localEye.y += 1.65;
-      head.setFromQuaternion(group.quaternion.clone().invert().multiply(player.camera.quaternion), 'YXZ');
+      localEye.copy(view.eye);
+      head.setFromQuaternion(view.rotation, 'YXZ');
       releaseInspection = player.holdPosition(player.position.toArray(), head.y, (dyaw, dpitch) => {
         head.y += dyaw;
         head.x = THREE.MathUtils.clamp(head.x + dpitch, -1.40, 1.25);
@@ -221,16 +254,13 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       });
     };
     const read = (e: PointerEvent) => {
-      if (e.button !== 0 || closeReader || !inside()) return;
+      if (e.button !== 0 || e.pointerType === 'touch' || closeReader || !inside()) return;
       move(e);
       const player = ctx.player;
       if (!player || !onBook()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       showBook(player);
-      if (!document.pointerLockElement && e.pointerType === 'mouse') {
-        canvas.requestPointerLock?.()?.catch(() => {});
-      }
     };
     const key = (e: KeyboardEvent) => {
       if (closeReader || e.code !== 'KeyE' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -242,7 +272,9 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.repeat) return;
-      if (release) {
+      if (release && onBook()) {
+        showBook(player);
+      } else if (release) {
         release(SEAT_SETTLE_SECONDS);
       } else if (target === 'book') {
         examine(player);
@@ -250,24 +282,58 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
         sit(player, target.side, target.bayZ, target.bench);
       }
     };
-    canvas.addEventListener('pointerdown', read, true);
-    window.addEventListener('pointermove', move);
-    canvas.addEventListener('pointerleave', leave);
-    document.addEventListener('pointerlockchange', leave);
-    window.addEventListener('blur', leave);
-    window.addEventListener('keydown', key, true);
+    // Mobile's look pad covers the canvas. Let it handle drags and consume a
+    // short stationary touch as the equivalent of E on the tapped furniture.
+    let tap: { id: number; x: number; y: number } | undefined;
+    const touchDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' || closeReader || !inside() || !isSceneTarget(e.target)) return;
+      move(e);
+      if (hovered && e.isPrimary) tap = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    };
+    const touchMove = (e: PointerEvent) => {
+      if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap = undefined;
+    };
+    const touchUp = (e: PointerEvent) => {
+      if (tap?.id !== e.pointerId) return;
+      touchMove(e);
+      if (!tap) return;
+      tap = undefined;
+      move(e);
+      const player = ctx.player;
+      if (closeReader || !inside() || !player?.inputEnabled) return;
+      if (release) {
+        if (onBook()) showBook(player);
+        else if (aimFromPointer(player.camera) && raycastFurniture(player)) release(SEAT_SETTLE_SECONDS);
+      } else {
+        const target = pick();
+        if (target === 'book') examine(player);
+        else if (target) sit(player, target.side, target.bayZ, target.bench);
+      }
+    };
+    const cancelTap = () => { tap = undefined; };
+    window.addEventListener('pointerdown', touchDown, capture);
+    window.addEventListener('pointermove', touchMove, capture);
+    window.addEventListener('pointerup', touchUp, capture);
+    window.addEventListener('pointercancel', cancelTap, { signal });
+    canvas.addEventListener('pointerdown', read, capture);
+    window.addEventListener('pointermove', move, { signal });
+    canvas.addEventListener('pointerleave', leave, { signal });
+    document.addEventListener('pointerlockchange', leave, { signal });
+    window.addEventListener('blur', leave, { signal });
+    window.addEventListener('keydown', key, capture);
     return () => {
+      events.abort();
+      endInspectionHold(0);
       closeReader?.();
+      closeReader = undefined;
       book.reset();
       release?.();
-      canvas.removeEventListener('pointerdown', read, true);
-      window.removeEventListener('keydown', key, true);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('blur', leave);
-      canvas.removeEventListener('pointerleave', leave);
-      document.removeEventListener('pointerlockchange', leave);
+      release = undefined;
+      atBookTable = false;
+      settling = undefined;
       prompt?.remove();
       prompt = undefined;
+      promptAction = null;
       hovered = false;
     };
   });

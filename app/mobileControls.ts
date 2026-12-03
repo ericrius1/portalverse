@@ -134,13 +134,13 @@ export class MobileControls {
       e.preventDefault();
       this.stickPointerId = e.pointerId;
       this.stickZone.setPointerCapture?.(e.pointerId);
+      this.stickOriginX = e.clientX;
+      this.stickOriginY = e.clientY;
 
       const zoneRect = this.stickZone.getBoundingClientRect();
-      // Anchor the floating stick near the initial touch point, kept comfortably inside the zone
+      // Keep the visual base inside the zone while measuring drags from touch-down.
       const localX = Math.max(58, Math.min(zoneRect.width - 58, e.clientX - zoneRect.left));
       const localY = Math.max(58, Math.min(zoneRect.height - 58, e.clientY - zoneRect.top));
-      this.stickOriginX = zoneRect.left + localX;
-      this.stickOriginY = zoneRect.top + localY;
 
       this.stickBase.style.left = `${localX}px`;
       this.stickBase.style.top = `${localY}px`;

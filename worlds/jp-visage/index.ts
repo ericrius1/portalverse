@@ -17,16 +17,13 @@
  */
 import * as THREE from 'three/webgpu';
 import {
-  Fn,
   abs,
   attribute,
   cameraPosition,
   clamp,
   color,
-  cos,
   dot,
   exp,
-  faceDirection,
   float,
   floor,
   fract,
@@ -37,17 +34,14 @@ import {
   mx_fractal_noise_float,
   mx_noise_float,
   mx_worley_noise_vec2,
-  normalGeometry,
   normalView,
   normalWorld,
   normalWorldGeometry,
   positionGeometry,
-  positionView,
   positionViewDirection,
   positionWorld,
   pow,
   reflectVector,
-  sin,
   smoothstep,
   texture,
   time,
@@ -58,11 +52,12 @@ import {
 } from 'three/tsl';
 import { defineRoom } from '@portalverse/core/portal/defineRoom';
 import { breathe } from '@portalverse/core/rooms/kit';
-import headUrl from './assets/female_human_head_game.glb?url';
 import reliefUrl from './assets/pentagram-relief.png?url';
 import { RING_RADIUS } from './prayer';
 import { mountPrayer } from './prayerEffects';
 import { createWinningEyes } from './eyes';
+import { activePerformanceProfile } from '@portalverse/core/engine/performanceProfile';
+import { bumpNormal, finishStone, acquireStoneMaps, sampleStone } from './limestone';
 import { loadHeadLods } from './headLods';
 import { RippleTrail, poolCoverage, RIPPLE_CAPACITY, RIPPLE_LIFETIME } from './ripples';
 import { createVisibleHeads, spatialGroups } from './visibility';
@@ -86,8 +81,6 @@ import {
   buildPillarGeometries,
   buildRockGeometries,
   copyOfGeometry,
-  loadSplitHead,
-  type SplitHeadAssets,
 } from './headGeometry';
 import {
   COBBLE_TEX_SIZE,
@@ -114,7 +107,6 @@ const DARK_FAR = 330;
 
 interface SharedSynthesisLayout {
   plan: VisageSynthesisPlan;
-  headAssets: SplitHeadAssets;
   groundGeometry: THREE.BufferGeometry;
   rockShapes: THREE.BufferGeometry[];
   pillarShapes: THREE.BufferGeometry[];
@@ -137,8 +129,7 @@ function sharedSynthesisLayout(): Promise<SharedSynthesisLayout> {
 
 async function buildSharedLayout(): Promise<SharedSynthesisLayout> {
   const moonTuple = [MOON_DIR.x, MOON_DIR.y, MOON_DIR.z] as const;
-  const [headAssets] = await Promise.all([
-    loadSplitHead(headUrl),
+  await Promise.all([
     cobbleMapPixels(),
     stoneNoisePixels(),
     reflectionSkyPixels(moonTuple),
@@ -256,7 +247,6 @@ async function buildSharedLayout(): Promise<SharedSynthesisLayout> {
 
   return {
     plan,
-    headAssets,
     groundGeometry,
     rockShapes,
     pillarShapes,
@@ -266,19 +256,6 @@ async function buildSharedLayout(): Promise<SharedSynthesisLayout> {
     pillarMatrices,
     pillarMeta,
   };
-}
-
-/** Perturb the view-space normal by a metric height field using screen-space derivatives. */
-function bumpNormal(height: FloatNode): Vec3Node {
-  return Fn(() => {
-    const dpdx = positionView.dFdx();
-    const dpdy = positionView.dFdy();
-    const r1 = dpdy.cross(normalView);
-    const r2 = normalView.cross(dpdx);
-    const det = dpdx.dot(r1).mul(faceDirection);
-    const grad = det.sign().mul(r1.mul(height.dFdx()).add(r2.mul(height.dFdy())));
-    return det.abs().add(1e-5).mul(normalView).sub(grad).normalize();
-  })() as Vec3Node;
 }
 
 /** Analytic mirror reflection of the moonlit night sky, silver clouds, and crisp moon disc. */
@@ -307,6 +284,7 @@ export default defineRoom('jp-visage', {
   async mount(ctx) {
     const eyeStudy = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('eyes') === 'compare';
     const [layout, headLods] = await Promise.all([sharedSynthesisLayout(), loadHeadLods()]);
+    const [headAssets] = headLods;
     const root = new THREE.Group();
     ctx.scene.add(root);
     const roomBrightness = uniform(1);
@@ -341,11 +319,14 @@ export default defineRoom('jp-visage', {
     if (eyeStudy) ctx.configureSpawn({ position: [0, 0, 34], yaw: 0, pitch: 0.12 });
 
     const moonTuple = [MOON_DIR.x, MOON_DIR.y, MOON_DIR.z] as const;
-    const [cobbleData, stoneNoiseData, envSkyData, relief] = await Promise.all([
+    const stoneLease = acquireStoneMaps(activePerformanceProfile().isMobile ? 1024 : 2048);
+    ctx.onDispose(stoneLease.release);
+    const [cobbleData, stoneNoiseData, envSkyData, relief, stoneMaps] = await Promise.all([
       cobbleMapPixels(),
       stoneNoisePixels(),
       reflectionSkyPixels(moonTuple),
       new THREE.TextureLoader().loadAsync(reliefUrl),
+      stoneLease.maps,
     ]);
     ownTex(relief);
     // The black strokes of the supplied SVG, inverted and softly bevelled into a metric height profile.
@@ -353,9 +334,9 @@ export default defineRoom('jp-visage', {
     const headIndex = layout.plan.heads.reduce((best, h, i, heads) =>
       h.x * h.x + h.z * h.z < heads[best].x ** 2 + heads[best].z ** 2 ? i : best, 0);
     const headMatrix = layout.allHeadMatrices[headIndex];
-    const sockets = [layout.headAssets.leftEyeCenter, layout.headAssets.rightEyeCenter]
+    const sockets = [headAssets.leftEyeCenter, headAssets.rightEyeCenter]
       .map(center => center.clone().applyMatrix4(headMatrix));
-    const eyeSize = layout.headAssets.eyeRadius * layout.plan.heads[headIndex].scale;
+    const eyeSize = headAssets.eyeRadius * layout.plan.heads[headIndex].scale;
     // Surface hits at the projected centres of the exposed eyeballs, measured through
     // the lids from the pentagram. These landmarks are in the normalized head mesh.
     const irises = [new THREE.Vector3(0.8814, 3.3508, 2.1897), new THREE.Vector3(-0.8580, 3.3523, 2.1878)]
@@ -637,135 +618,20 @@ export default defineRoom('jp-visage', {
     // 2. ENDLESS COLOSSAL ANCIENT STONE HEADS (NEAR/FAR LOD) + GLOSSY BLACK EYES
     // -------------------------------------------------------------------------
     {
-      const { skin, eyes, leftEyeCenter, rightEyeCenter, eyeRadius } = layout.headAssets;
+      const { skin, eyes } = headAssets;
 
-      // 2a. Ancient weathered limestone skin shader:
-      //     Neon's pale cyan-ash stone & dark smudges + cavernous eye sockets +
-      //     Claude's convincingly recessed & asymmetrically patchy face cracks +
-      //     Claude's thin multi-rivulet blood trails weeping from the eyes.
-      const skinMat = ownMat(new THREE.MeshStandardNodeMaterial({ metalness: 0.0 }));
-      const lp = positionGeometry;
-      const ln = normalGeometry;
-      const weep = attribute<'float'>('aWeep', 'float');
-      // aCrack: (seedX, seedY, crackAngle, crackDensity)
-      const crackAttr = attribute<'vec4'>('aCrack', 'vec4');
-
-      const instShift = vec3(
-        crackAttr.x.mul(17.3),
-        crackAttr.y.mul(13.1),
-        crackAttr.x.add(crackAttr.y).mul(11.7),
-      );
-
-      // 3D mineral mottling, fine limestone grain, and vertical dark weathering smudges (no 2D tiling!).
-      const mottle = mx_fractal_noise_float(lp.mul(0.48).add(instShift.mul(0.35)), 3, 2, 0.5).mul(0.5).add(0.5);
-      const grain = mx_noise_float(lp.mul(3.8).add(instShift)).mul(0.5)
-        .add(mx_noise_float(lp.mul(10.5).add(instShift.mul(1.7))).mul(0.25));
-      const smudges = mx_noise_float(vec3(lp.x.mul(1.6).add(instShift.x), lp.y.mul(0.22).add(instShift.y), lp.z.mul(1.6)));
-      const smudgeMask = smoothstep(0.02, 0.52, smudges).mul(0.56);
-      // Broad soot/mineral deposits break up the clean stone; stretched runoff stains
-      // cross the brows and cheeks, with a different weathering pattern on each head.
-      const deposits = mx_fractal_noise_float(lp.mul(0.72).add(instShift.mul(0.63)), 3, 2, 0.5);
-      const depositMask = smoothstep(-0.16, 0.32, deposits).mul(0.62);
-
-      // Asymmetric, patchy, convincingly recessed face cracks (3D warped Worley cells).
-      const crackWarp = vec3(
-        mx_noise_float(lp.mul(1.45).add(instShift)),
-        mx_noise_float(lp.mul(1.45).add(instShift).add(19.7)),
-        mx_noise_float(lp.mul(1.45).add(instShift).add(37.1)),
-      ).mul(0.28);
-      const crackCells = mx_worley_noise_vec2(lp.mul(0.56).add(instShift.mul(0.4)).add(crackWarp));
-      const cellEdge = crackCells.y.sub(crackCells.x);
-      const rawCrack = float(1).sub(smoothstep(0.0, 0.068, cellEdge));
-
-      // Directional side bias per head so cracks cluster asymmetrically (e.g. only one cheek/brow on many faces).
-      const sideDirX = cos(crackAttr.z);
-      const sideDirY = sin(crackAttr.z);
-      const sideProj = lp.x.mul(sideDirX).add(lp.y.sub(2.6).mul(sideDirY)).mul(0.32);
-      const patchField = mx_noise_float(lp.mul(0.36).add(instShift.mul(0.5)));
-      const density = crackAttr.w;
-      const crackThreshold = float(0.68).sub(density.mul(0.52));
-      const crackZone = smoothstep(
-        crackThreshold,
-        crackThreshold.add(0.42),
-        patchField.mul(0.62).add(sideProj.mul(0.58)).add(0.38),
-      );
-      const crack = rawCrack.mul(crackZone);
-
-      // Subtle chipped pale limestone spalling adjacent to deep cracks.
-      const spall = smoothstep(0.055, 0.14, cellEdge)
-        .mul(float(1).sub(smoothstep(0.14, 0.28, cellEdge)))
-        .mul(crackZone)
-        .mul(smoothstep(0.1, 0.55, mx_noise_float(lp.mul(2.1).add(instShift))));
-
-      // Neon's stark pale moonlit cyan-ash limestone palette with weathering smudges.
-      const paleStone = color('#c6d8de');
-      const midStone = color('#768a96');
-      const deepCrevice = color('#090c12');
-      let skinColor: Vec3Node = mix(midStone, paleStone, smoothstep(0.22, 0.8, mottle)) as Vec3Node;
-      skinColor = skinColor.mul(grain.mul(0.16).add(0.9)) as Vec3Node;
-      skinColor = skinColor.mul(float(1).sub(smudgeMask)) as Vec3Node;
-      skinColor = mix(skinColor, color('#303332'), depositMask) as Vec3Node;
-      skinColor = mix(skinColor, color('#b6c1c4'), spall.mul(0.17)) as Vec3Node;
-
-      // Cavernous darkened eye sockets so the glossy black eyes gleam out of deep shadow.
-      const dLeftEye = lp.sub(vec3(leftEyeCenter.x, leftEyeCenter.y, leftEyeCenter.z)).length();
-      const dRightEye = lp.sub(vec3(rightEyeCenter.x, rightEyeCenter.y, rightEyeCenter.z)).length();
-      const dEye = min(dLeftEye, dRightEye);
-      const socketAO = float(1).sub(smoothstep(eyeRadius * 1.05, eyeRadius * 2.2, dEye));
-      skinColor = mix(skinColor, color('#0b0e15'), socketAO.mul(0.76)) as Vec3Node;
-
-      // Thin multi-rivulet blood trails weeping down the cheeks from both eye sockets (Claude's signature touch).
-      let tears: FloatNode = float(0);
-      for (const eyeCenter of [leftEyeCenter, rightEyeCenter]) {
-        const ex = eyeCenter.x;
-        const ey = eyeCenter.y;
-        const ez = eyeCenter.z;
-        const below = float(ey).sub(lp.y);
-        const dx = lp.x
-          .sub(ex)
-          .add(mx_noise_float(vec3(lp.y.mul(2.5), crackAttr.x.mul(7.3).add(ex * 5.1), ez)).mul(0.055));
-        const lane = dx.mul(9.2);
-        const laneId = floor(lane);
-        const inLane = abs(fract(lane).sub(0.5));
-        const laneSeed = laneId.add(crackAttr.x.mul(97)).add(ex * 19);
-        const trailLen = hash(laneSeed.add(1000)).mul(2.65).add(0.85);
-        const flowing = smoothstep(0.42, 0.52, hash(laneSeed.add(2000)));
-        const rivulet = flowing
-          .mul(float(1).sub(smoothstep(0.045, 0.155, inLane)))
-          .mul(smoothstep(eyeRadius * 0.52, eyeRadius * 0.92, below))
-          .mul(float(1).sub(smoothstep(trailLen.mul(0.62), trailLen, below)))
-          .mul(float(1).sub(smoothstep(eyeRadius * 0.68, eyeRadius * 1.08, abs(lp.x.sub(ex)))));
-        const lowerLid = float(1)
-          .sub(smoothstep(eyeRadius * 0.58, eyeRadius * 1.05, abs(lp.x.sub(ex))))
-          .mul(smoothstep(eyeRadius * 0.4, eyeRadius * 0.72, below))
-          .mul(float(1).sub(smoothstep(eyeRadius * 0.9, eyeRadius * 1.28, below)));
-        tears = max(tears, max(rivulet, lowerLid.mul(0.78))) as FloatNode;
-      }
-      const bloodTrails = tears.mul(smoothstep(0.06, 0.36, ln.z)).mul(weep);
-
-      // Apply deeply recessed cracks, base dirt/rubble contact grime, and glossy wet crimson blood trails.
-      skinColor = mix(skinColor, deepCrevice, crack.mul(0.9)) as Vec3Node;
-      const baseGrime = float(1).sub(smoothstep(0.0, 6.2, positionWorld.y));
-      skinColor = mix(skinColor, color('#1c212a'), baseGrime.mul(0.66)) as Vec3Node;
-      skinColor = mix(skinColor, bloodTrail.mul(bloodBrightness), bloodTrails) as Vec3Node;
-
-      // Subtle cold moonlight rim along silhouettes so distant visages read before vanishing into fog.
-      const rim = pow(float(1).sub(clamp(dot(normalView, positionViewDirection), 0, 1)), 3.2);
-      const coldRim = color('#58768b').mul(rim).mul(0.18).mul(float(1).sub(socketAO.mul(0.8)));
-
-      // Metric bump height: deep recessed cracks (-0.145 m equivalent) + limestone surface texture + subtle raised wet trails.
-      const skinHeight = grain
-        .mul(0.022)
-        .add(mottle.mul(0.042))
-        .sub(crack.mul(0.145))
-        .sub(spall.mul(0.036))
-        .add(bloodTrails.mul(0.008));
-
-      skinMat.colorNode = skinColor.mul(keepVis);
-      skinMat.roughnessNode = mix(float(0.94), float(0.22), bloodTrails);
-      skinMat.normalNode = bumpNormal(skinHeight as FloatNode);
-      skinMat.emissiveNode = coldRim.mul(keepVis).add(color('#83afff')
-        .mul(float(1).sub(smoothstep(eyeSize * 0.85, eyeSize * 1.85, socketDistance))).mul(prayer.light).mul(0.56));
+      const stone = attribute<'vec3'>('aStone', 'vec3'); // Tint seed, tear intensity, atlas tile.
+      const skinMaterials = stoneMaps.map(maps => {
+        const skinMat = ownMat(new THREE.MeshStandardNodeMaterial({ metalness: 0 }));
+        const baked = sampleStone(maps, stone.x, stone.z);
+        const finish = finishStone(headAssets, baked.color, baked.tears.mul(stone.y), bloodTrail.mul(bloodBrightness));
+        skinMat.colorNode = finish.color.mul(keepVis);
+        skinMat.roughnessNode = finish.roughness;
+        skinMat.normalNode = baked.normal;
+        skinMat.emissiveNode = finish.rim.mul(keepVis).add(color('#83afff')
+          .mul(float(1).sub(smoothstep(eyeSize * 0.85, eyeSize * 1.85, socketDistance))).mul(prayer.light).mul(0.56));
+        return skinMat;
+      });
 
       const addHeadBatch = (
         templateGeo: THREE.BufferGeometry,
@@ -774,19 +640,10 @@ export default defineRoom('jp-visage', {
       ) => {
         if (!heads.length) return;
         const geo = ownGeo(copyOfGeometry(templateGeo));
-        const weepArr = new Float32Array(heads.length);
-        const crackArr = new Float32Array(heads.length * 4);
-        for (let i = 0; i < heads.length; i++) {
-          const h = heads[i];
-          weepArr[i] = h.weeping;
-          crackArr[i * 4] = h.seed;
-          crackArr[i * 4 + 1] = ((h.seed * 7.31) % 1 + 1) % 1;
-          crackArr[i * 4 + 2] = h.crackAngle;
-          crackArr[i * 4 + 3] = h.crackDensity;
-        }
-        geo.setAttribute('aWeep', new THREE.InstancedBufferAttribute(weepArr, 1));
-        geo.setAttribute('aCrack', new THREE.InstancedBufferAttribute(crackArr, 4));
-        const mesh = new THREE.InstancedMesh(geo, skinMat, heads.length);
+        const stoneData = new THREE.InstancedBufferAttribute(new Float32Array(heads.length * 3), 3);
+        heads.forEach((head, i) => stoneData.setXYZ(i, head.seed, head.weeping, 0));
+        geo.setAttribute('aStone', stoneData);
+        const mesh = new THREE.InstancedMesh(geo, skinMaterials[0], heads.length);
         instanced.push(mesh);
         matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
         mesh.instanceMatrix.needsUpdate = true;
@@ -799,8 +656,8 @@ export default defineRoom('jp-visage', {
         .mul(float(1).sub(smoothstep(eyeSize * 1.4, eyeSize * 2, socketDistance))).mul(prayer.light));
       const visibleHeads = createVisibleHeads(
         layout.plan.heads, layout.allHeadMatrices,
-        [skin, ...headLods.map(lod => lod.skin)],
-        [eyes, ...headLods.map(lod => lod.eyes)], skinMat, eyeMat,
+        headLods.map(lod => lod.skin),
+        headLods.map(lod => lod.eyes), skinMaterials, eyeMat,
       );
       root.add(...visibleHeads.meshes);
       const previousBeforeRender = ctx.scene.onBeforeRender;

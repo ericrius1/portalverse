@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { HeadPlacement } from './layout';
+import { stoneDesignIndex } from './stoneDesigns';
 import { copyOfGeometry } from './headGeometry';
 
 /** Distances are measured from each head's centre, for the camera of THIS pass. */
@@ -7,62 +8,72 @@ export function headDetail(distance: number): number {
   return distance < 75 ? 0 : distance < 165 ? 1 : 2;
 }
 
-/** Repack six small instanced draws, instead of submitting the entire avenue.
- * Called per scene render: portal cameras must make their own visibility choices.
- */
+/** Each pass culls from its own camera. Desktop batches skin by design so each
+ * draw samples one pair of maps. All eyes at the same detail level share a draw. */
 export function createVisibleHeads(
   heads: HeadPlacement[], matrices: THREE.Matrix4[],
   skins: THREE.BufferGeometry[], eyes: THREE.BufferGeometry[],
-  skinMaterial: THREE.Material, eyeMaterial: THREE.Material,
+  skinMaterials: THREE.Material[], eyeMaterial: THREE.Material,
 ) {
+  const designs = heads.map(stoneDesignIndex);
+  const groups = designs.map(design => skinMaterials.length === 1 ? 0 : design);
+  const capacities = skinMaterials.map((_, group) => groups.filter(id => id === group).length);
   const meshes: THREE.InstancedMesh[] = [];
-  for (let level = 0; level < 3; level++) {
-    for (const [kind, source, material] of [
-      ['skin', skins[level], skinMaterial], ['eyes', eyes[level], eyeMaterial],
-    ] as const) {
-      const geo = copyOfGeometry(source);
-      if (kind === 'skin') {
-        geo.setAttribute('aWeep', new THREE.InstancedBufferAttribute(new Float32Array(heads.length), 1).setUsage(THREE.DynamicDrawUsage));
-        geo.setAttribute('aCrack', new THREE.InstancedBufferAttribute(new Float32Array(heads.length * 4), 4).setUsage(THREE.DynamicDrawUsage));
-      }
-      const mesh = new THREE.InstancedMesh(geo, material, heads.length);
-      mesh.name = `visages-${kind}-${level}`;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      // Individual spheres are culled below, before submitting this batch.
-      mesh.frustumCulled = false;
-      meshes.push(mesh);
-    }
+  function batch(geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number, name: string) {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    mesh.name = name;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    meshes.push(mesh);
+    return mesh;
   }
+  const levels = skins.map((source, level) => {
+    // Batches have separate instance attributes but share one set of surface buffers per LOD.
+    const surface = copyOfGeometry(source);
+    const surfaceAttributes = Object.entries(surface.attributes);
+    const skin = skinMaterials.map((material, group) => {
+      const geometry = group === 0 ? surface : new THREE.BufferGeometry();
+      if (group !== 0) {
+        for (const [name, attr] of surfaceAttributes) geometry.setAttribute(name, attr);
+        geometry.setIndex(surface.index);
+        geometry.boundingSphere = surface.boundingSphere;
+      }
+      const attrs = new THREE.InstancedBufferAttribute(new Float32Array(capacities[group] * 3), 3);
+      geometry.setAttribute('aStone', attrs.setUsage(THREE.DynamicDrawUsage));
+      const name = `visages-skin-${level}` + (group === 0 ? '' : `-design-${group}`);
+      return batch(geometry, material, capacities[group], name);
+    });
+    const eye = batch(copyOfGeometry(eyes[level]), eyeMaterial, heads.length, `visages-eyes-${level}`);
+    return { skin, eye };
+  });
   skins[0].computeBoundingSphere();
   const spheres = matrices.map(m => skins[0].boundingSphere!.clone().applyMatrix4(m));
   const frustum = new THREE.Frustum();
   const projection = new THREE.Matrix4();
   const cameraPosition = new THREE.Vector3();
-  const counts = [0, 0, 0];
   function update(camera: THREE.Camera) {
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
     cameraPosition.setFromMatrixPosition(camera.matrixWorld);
-    counts.fill(0);
+    for (const mesh of meshes) mesh.count = 0;
     for (let i = 0; i < heads.length; i++) {
       if (!frustum.intersectsSphere(spheres[i])) continue;
-      const level = headDetail(cameraPosition.distanceTo(spheres[i].center));
-      const slot = counts[level]++;
-      const skin = meshes[level * 2], eye = meshes[level * 2 + 1];
+      const level = levels[headDetail(cameraPosition.distanceTo(spheres[i].center))];
+      const skin = level.skin[groups[i]];
+      const slot = skin.count++;
       skin.setMatrixAt(slot, matrices[i]);
-      eye.setMatrixAt(slot, matrices[i]);
-      const h = heads[i];
-      skin.geometry.getAttribute('aWeep').setX(slot, h.weeping);
-      skin.geometry.getAttribute('aCrack').setXYZW(slot, h.seed, ((h.seed * 7.31) % 1 + 1) % 1, h.crackAngle, h.crackDensity);
+      level.eye.setMatrixAt(level.eye.count++, matrices[i]);
+      skin.geometry.getAttribute('aStone').setXYZ(slot, heads[i].seed, heads[i].weeping, designs[i]);
     }
-    meshes.forEach((mesh, i) => {
-      mesh.count = counts[Math.floor(i / 2)];
+    for (const mesh of meshes) {
+      mesh.visible = mesh.count > 0;
+      if (!mesh.visible) continue;
       mesh.instanceMatrix.needsUpdate = true;
-      for (const name of ['aWeep', 'aCrack']) {
-        const a = mesh.geometry.getAttribute(name);
-        if (a) a.needsUpdate = true;
-      }
-    });
+      const stone = mesh.geometry.getAttribute('aStone');
+      if (stone) stone.needsUpdate = true;
+    }
   }
   return { meshes, update, dispose() { meshes.forEach(m => { m.dispose(); m.geometry.dispose(); }); } };
 }

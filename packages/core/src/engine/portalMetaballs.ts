@@ -4,7 +4,9 @@ import type { PortalShapeField } from './portalShapeVariants/types';
 import type { SpiralSettings } from './portalShapeVariants/spiral/settings';
 import type { PortalExperimentSettings } from './portalShapeVariants/experimentSettings';
 
-const CELLS = 112, SIDE = CELLS + 1, EXTENT = 4.8, STEP = EXTENT * 2 / CELLS;
+/** Half-width of the square field grid, in local portal units: no shape reaches past its corners. */
+export const PORTAL_SHAPE_EXTENT = 4.8;
+const CELLS = 112, SIDE = CELLS + 1, EXTENT = PORTAL_SHAPE_EXTENT, STEP = EXTENT * 2 / CELLS;
 const CAPACITY = 8192;
 type Capsule = { ax: number; ay: number; bx: number; by: number; radius: number; minX?: number; maxX?: number; minY?: number; maxY?: number };
 export const smoothPortalUnion = (a: number, b: number, k: number) => {

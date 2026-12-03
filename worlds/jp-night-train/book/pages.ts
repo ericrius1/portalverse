@@ -1,9 +1,13 @@
 import { paperTile } from './paper';
 import story from './the-bottle-imp.txt?raw';
 
-const plates = import.meta.glob<string>('./plate-*.webp', { eager: true, query: '?url', import: 'default' });
+const plates = import.meta.glob<string>('./plate-*.avif', { eager: true, query: '?url', import: 'default' });
 export const W = 840, H = 1120;
 const BODY_FONT = '35px Georgia, serif';
+const INNER_MARGIN = 84, OUTER_MARGIN = 96;
+const BODY_WIDTH = W - INNER_MARGIN - OUTER_MARGIN;
+const LINES_PER_PAGE = 18;
+const INDENT = '　';
 export type Page =
   | { kind: 'cover' | 'title' }
   | { kind: 'text'; lines: string[] }
@@ -19,12 +23,23 @@ export function pages(): Page[] {
   const result: Page[] = [{ kind: 'cover' }, { kind: 'title' }];
   let lines: string[] = [];
   function finish() {
-    if (lines.length) result.push({ kind: 'text', lines });
+    // Share the text before each plate across its pages so the last page
+    // doesn't get just the overflow from a full page.
+    let start = 0;
+    while (start < lines.length) {
+      const remaining = lines.length - start;
+      const pagesLeft = Math.ceil(remaining / LINES_PER_PAGE);
+      let end = start + Math.ceil(remaining / pagesLeft);
+      // Break between paragraphs, or leave at least two lines on each
+      // side of a split paragraph. Indents mark the original paragraphs.
+      while (end > start + 1 && end < lines.length && !lines[end].startsWith(INDENT) &&
+        (lines[end - 1].startsWith(INDENT) || lines[end + 1]?.startsWith(INDENT))) {
+        end--;
+      }
+      result.push({ kind: 'text', lines: lines.slice(start, end) });
+      start = end;
+    }
     lines = [];
-  }
-  function add(line: string) {
-    if (lines.length === 19) finish();
-    lines.push(line);
   }
   const widths = new Map<string, number>();
   const space = pen.measureText(' ').width;
@@ -32,25 +47,25 @@ export function pages(): Page[] {
     const plate = paragraph.match(/^\[Plate (\d+)\] (.+)$/s);
     if (plate) {
       finish();
-      result.push({ kind: 'plate', url: plates[`./plate-${plate[1]}.webp`], caption: plate[2] });
+      result.push({ kind: 'plate', url: plates[`./plate-${plate[1]}.avif`], caption: plate[2] });
       continue;
     }
-    let line = '　', width = pen.measureText(line).width;
+    let line = INDENT, width = pen.measureText(line).width;
     for (const word of paragraph.trim().split(/\s+/)) {
       let advance = widths.get(word);
       if (advance === undefined) {
         advance = pen.measureText(word).width;
         widths.set(word, advance);
       }
-      if (width + advance > W - 116 && line.trim()) {
-        add(line.trimEnd());
+      if (width + advance > BODY_WIDTH && line.trim()) {
+        lines.push(line.trimEnd());
         line = '';
         width = 0;
       }
       line += word + ' ';
       width += advance + space;
     }
-    add(line.trimEnd());
+    lines.push(line.trimEnd());
     if (paragraph.startsWith('Note.—')) finish();
   }
   finish();
@@ -91,6 +106,91 @@ function title(g: CanvasRenderingContext2D) {
   g.fillText('Illustrated by William Hatherell', W / 2, 971);
 }
 
+function hash2(ix: number, iy: number): number {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + 1893) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise(x: number, y: number): number {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy), b = hash2(ix + 1, iy);
+  const c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Soften crisp vector ink into subtly worn letterpress on rag paper. */
+export function wearTitleInk(data: Uint8ClampedArray, width: number, height: number): void {
+  const srcA = new Uint8Array(width * height);
+  for (let i = 0; i < srcA.length; i++) srcA[i] = data[i * 4 + 3];
+
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    const ny = (y / height - 0.5) * 2;
+    for (let x = 1; x < width - 1; x++) {
+      const i = row + x;
+      const c = srcA[i];
+      const n = srcA[i - width], s = srcA[i + width], w = srcA[i - 1], e = srcA[i + 1];
+      const nw = srcA[i - width - 1], ne = srcA[i - width + 1], sw = srcA[i + width - 1], se = srcA[i + width + 1];
+      if ((c | n | s | w | e | nw | ne | sw | se) === 0) continue;
+
+      const nx = (x / width - 0.5) * 2;
+      const broad = valueNoise(x / 165 + 4.2, y / 165 + 1.8);
+      const medium = valueNoise(x / 36 + 13.7, y / 36 + 7.3);
+      const tooth = valueNoise(x / 5.2 + 31.1, y / 5.2 + 19.4);
+      const grain = valueNoise(x / 1.8 + 71.3, y / 1.8 + 53.9);
+
+      // Tiny fiber-modulated ink bleed takes off the hard vector edge without blurring type.
+      const neighbor = (n + s + w + e) * 0.18 + (nw + ne + sw + se) * 0.07;
+      const absorb = 0.08 + 0.11 * tooth;
+      const bleed = Math.min(255, c * (1 - absorb * 0.55) + neighbor * absorb);
+
+      // Gentle multi-scale rub and paper-tooth skips, slightly stronger toward outer corners.
+      const r = Math.min(1, Math.hypot(nx * 0.92, ny * 0.92));
+      const edgeWear = r * r * 0.10 + Math.max(0, -nx) * 0.04;
+      const broadFade = 0.78 + 0.28 * broad - edgeWear;
+      const mottle = 0.88 + 0.20 * medium;
+      const fineTooth = tooth * 0.58 + grain * 0.42;
+      const edgeFactor = 1 - Math.min(1, bleed / 255);
+      const paperBite = 0.74 + 0.26 * smoothstep(0.18, 0.56, fineTooth) - edgeFactor * (1 - grain) * 0.26;
+      const fade = Math.max(0.42, Math.min(0.98, broadFade * mottle * paperBite));
+
+      const tone = (medium - 0.5) * 16 + (grain - 0.5) * 10;
+      const p = i * 4;
+      data[p] = Math.round(128 + tone);
+      data[p + 1] = Math.round(89 + tone * 0.75);
+      data[p + 2] = Math.round(48 + tone * 0.5);
+      data[p + 3] = Math.round(bleed * fade);
+    }
+  }
+}
+
+function drawWornTitle(g: CanvasRenderingContext2D) {
+  const ink = document.createElement('canvas');
+  ink.width = W;
+  ink.height = H;
+  const ig = ink.getContext('2d')!;
+  const scale = 0.8;
+  ig.translate(W * (1 - scale) / 2, H * (1 - scale) / 2);
+  ig.scale(scale, scale);
+  title(ig);
+  const image = ig.getImageData(0, 0, W, H);
+  wearTitleInk(image.data, W, H);
+  ig.putImageData(image, 0, 0);
+  g.save();
+  g.globalCompositeOperation = 'multiply';
+  g.drawImage(ink, 0, 0, W, H);
+  g.restore();
+}
+
 export function drawPage(g: CanvasRenderingContext2D, page: Page | undefined, number: number, image?: HTMLImageElement) {
   g.save();
   g.scale(g.canvas.width / W, g.canvas.height / H);
@@ -99,12 +199,7 @@ export function drawPage(g: CanvasRenderingContext2D, page: Page | undefined, nu
   g.fillStyle = grain;
   g.fillRect(0, 0, W, H);
   if (page?.kind === 'title') {
-    g.save();
-    const scale = 0.8;
-    g.translate(W * (1 - scale) / 2, H * (1 - scale) / 2);
-    g.scale(scale, scale);
-    title(g);
-    g.restore();
+    drawWornTitle(g);
   } else if (page) {
     g.fillStyle = '#33281e';
     g.textAlign = 'center';
@@ -114,7 +209,8 @@ export function drawPage(g: CanvasRenderingContext2D, page: Page | undefined, nu
     if (page.kind === 'text') {
       g.font = BODY_FONT;
       g.textAlign = 'left';
-      page.lines.forEach((line, i) => g.fillText(line, 58, 134 + i * 49));
+      const left = number % 2 === 1 ? OUTER_MARGIN : INNER_MARGIN;
+      page.lines.forEach((line, i) => g.fillText(line, left, 154 + i * 49));
     } else if (page.kind === 'plate') {
       if (image) {
         const s = Math.min((W - 64) / image.naturalWidth, 790 / image.naturalHeight);

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { color, float, depth, materialColor, normalView, uniform } from 'three/tsl';
+import { float, depth, materialColor, modelScale, normalView, positionGeometry, texture as sampleTexture, uniform, vec2 } from 'three/tsl';
 import { makeBinding, type TableMaterial } from './binding';
+import { openBinding } from './spine';
 import { BAYS, TABLE, bayCentre } from '../layout';
 import { W, H, drawPage, pages, type Page } from './pages';
 
@@ -9,6 +10,32 @@ const WIDTH = 0.225, HEIGHT = 0.30, DEPTH = 0.019;
 const SPINE_WIDTH = 0.020;
 const SEGMENTS = 30;
 const HALF_FOLD = THREE.MathUtils.degToRad(7.5);
+
+// A cut paper block has irregular warm seams between leaves. A mipmapped strip
+// keeps them visible up close and blends them into paper at carriage distances.
+function pageEdgeTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 512;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#e6d9b9';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  let y = 0;
+  for (let sheet = 0; y < canvas.height; sheet++) {
+    const tone = sheet % 5 === 0 ? '#806e52' : '#b3a385';
+    g.strokeStyle = tone;
+    g.lineWidth = sheet % 5 === 0 ? 5 : 2;
+    g.beginPath();
+    g.moveTo(0, y);
+    g.bezierCurveTo(35, y + Math.sin(sheet) * 2, 90, y - 1, 128, y + Math.cos(sheet) * 2);
+    g.stroke();
+    y += 11 + Math.round(2 * Math.sin(sheet * 1.9));
+  }
+  const edge = new THREE.CanvasTexture(canvas);
+  edge.colorSpace = THREE.SRGBColorSpace;
+  edge.anisotropy = 4;
+  return edge;
+}
 
 // Wawa Sensei's segmented page and bone chain, in carriage metres.
 function turningLeaf(front: THREE.Material, back: THREE.Material, edge: THREE.Material) {
@@ -48,7 +75,15 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
   const depthRange = uniform(1);
   const bookDepth = depth.mul(depthRange);
   const paper = new THREE.MeshBasicNodeMaterial({ color: '#cfbc95' });
-  const paperOnTable = tableMaterial(color('#cfbc95').rgb, float(0));
+  const edgeMap = pageEdgeTexture();
+  const cutEdge = sampleTexture(edgeMap, vec2(
+    positionGeometry.x.div(WIDTH).add(positionGeometry.y.div(HEIGHT)).add(1).mul(.5),
+    positionGeometry.z.div(DEPTH).add(.5).mul(modelScale.z),
+  )).rgb;
+  const edges = new THREE.MeshBasicNodeMaterial();
+  edges.colorNode = cutEdge;
+  edges.depthNode = bookDepth;
+  const paperOnTable = tableMaterial(cutEdge, float(0));
   const binding = makeBinding(WIDTH / HEIGHT, SPINE_WIDTH / WIDTH, tableMaterial);
   paper.depthNode = binding.front.held.depthNode = binding.plain.held.depthNode = binding.spine.held.depthNode = bookDepth;
   function half(side: number) {
@@ -65,12 +100,12 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     const folded = position.clone();
     for (let i = 0; i < position.count; i++) {
       if (position.getX(i) * side < 0 && position.getZ(i) < 0) {
-        // Miter the back corner so both boards meet exactly under the gutter.
-        folded.setX(i, position.getX(i) - side * DEPTH * Math.tan(HALF_FOLD));
+        // The leather back fills this bevel and meets the board along this edge.
+        folded.setX(i, position.getX(i) + side * SPINE_WIDTH / 2);
       }
     }
     block.morphAttributes.position = [folded];
-    const materials = [paper, paper, paper, paper, paper, underside];
+    const materials = [edges, edges, edges, edges, paper, underside];
     materials[innerFace] = binding.spine.held;
     const stack = new THREE.Mesh(block, materials);
     stack.position.set(side * WIDTH / 2, 0, -DEPTH / 2);
@@ -79,41 +114,69 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
   }
   const { hinge: leftHinge, stack: leftStack } = half(-1);
   const { hinge: rightHinge, stack: rightStack } = half(1);
-  // A raised leather strip bridges the outside of the miter. Its inner face
-  // sits within the boards and its ends stop short of the paper end faces.
   const spineGeometry = new THREE.BoxGeometry(SPINE_WIDTH, HEIGHT - 0.001, 1);
-  const spine = new THREE.Mesh<THREE.BoxGeometry, THREE.Material>(spineGeometry, binding.spine.held);
+  const openSpine = openBinding(HEIGHT);
+  const spine = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(spineGeometry, binding.spine.held);
   spine.name = 'Raised leather spine';
   spine.visible = false;
   root.add(spine);
   let spineRelief = 0;
   function updateSpine() {
     const open = leftHinge.visible;
-    spine.visible = spineRelief > 0 && (open || !leaf?.visible);
+    spine.visible = open || (spineRelief > 0 && !leaf?.visible);
     if (!spine.visible) return;
     // Measure relief outwards from the cover at the two long edges of the strip.
     // Bury its inner face slightly so the strip stays joined at every setting.
     const inset = 0.001;
     const offset = (inset - spineRelief) / 2;
-    spine.scale.set(open ? 1 : (DEPTH - inset) / SPINE_WIDTH, 1, inset + spineRelief);
-    spine.rotation.y = open ? 0 : Math.PI / 2;
     if (open) {
-      const angle = leftHinge.rotation.y;
-      const edgeZ = -DEPTH / Math.cos(angle) + SPINE_WIDTH / 2 * Math.tan(angle);
-      spine.position.set(0, 0, edgeZ + offset);
+      spine.geometry = openSpine.geometry;
+      spine.scale.setScalar(1);
+      spine.rotation.y = 0;
+      spine.position.set(0, 0, 0);
+      openSpine.fit(SPINE_WIDTH / 2 * leftStack.morphTargetInfluences![0],
+        DEPTH * leftStack.scale.z, DEPTH * rightStack.scale.z,
+        leftHinge.quaternion, rightHinge.quaternion, spineRelief);
     } else {
+      spine.geometry = spineGeometry;
+      spine.scale.set((DEPTH - inset) / SPINE_WIDTH, 1, inset + spineRelief);
+      spine.rotation.y = Math.PI / 2;
       spine.position.set(offset, 0, -DEPTH / 2);
     }
   }
   function setFold(angle: number) {
     leftHinge.rotation.y = angle;
     rightHinge.rotation.y = -angle;
-    const miter = Math.tan(angle) / Math.tan(HALF_FOLD);
-    leftStack.morphTargetInfluences![0] = rightStack.morphTargetInfluences![0] = miter;
-    updateSpine();
+    const bevel = angle / HALF_FOLD;
+    leftStack.morphTargetInfluences![0] = rightStack.morphTargetInfluences![0] = bevel;
   }
   const textures = new Map<number, THREE.CanvasTexture>();
+  const plates = new Map<string, { image: HTMLImageElement; ready: Promise<void> }>();
+  let turnRequest = 0, waitingForPlate = false;
   let edition: Page[] | undefined;
+  function preparePlates(n: number) {
+    const left = 2 * n - 1, right = 2 * n;
+    const nearby = new Set<string>();
+    const visible: Promise<void>[] = [];
+    for (let i = left - 2; i <= right + 2; i++) {
+      const page = edition?.[i];
+      if (page?.kind !== 'plate') continue;
+      nearby.add(page.url);
+      let plate = plates.get(page.url);
+      if (!plate) {
+        const image = new Image();
+        image.src = page.url;
+        // An unavailable illustration still has a readable caption.
+        plate = { image, ready: image.decode().catch(() => {}) };
+        plates.set(page.url, plate);
+      }
+      if (i === left || i === right) visible.push(plate.ready);
+    }
+    for (const url of plates.keys()) {
+      if (!nearby.has(url)) plates.delete(url);
+    }
+    return visible;
+  }
   function texture(n: number) {
     const cached = textures.get(n);
     if (cached) return cached;
@@ -123,20 +186,12 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     canvas.width = Math.round(W * scale);
     canvas.height = Math.round(H * scale);
     const g = canvas.getContext('2d')!;
-    drawPage(g, page, n);
+    const image = page?.kind === 'plate' ? plates.get(page.url)?.image : undefined;
+    drawPage(g, page, n, image?.naturalWidth ? image : undefined);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     textures.set(n, tex);
-    if (page?.kind === 'plate') {
-      const img = new Image();
-      img.onload = () => {
-        if (textures.get(n) !== tex) return;
-        drawPage(g, page, n, img);
-        tex.needsUpdate = true;
-      };
-      img.src = page.url;
-    }
     return tex;
   }
   const face = () => {
@@ -156,6 +211,17 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
   let leaf: ReturnType<typeof turningLeaf> | undefined;
   let spread = 0, target = 0, time = 1;
 
+  function sizeStacks(atSpread: number) {
+    // The cut edges grow on the read side as the remaining leaves get thinner.
+    const fraction = atSpread / Math.max(1, Math.floor((edition?.length ?? 0) / 2));
+    const leftDepth = DEPTH * (.07 * Math.min(1, atSpread) + .86 * fraction);
+    const rightDepth = DEPTH - leftDepth;
+    leftStack.scale.z = leftDepth / DEPTH;
+    leftStack.position.z = -leftDepth / 2;
+    rightStack.scale.z = rightDepth / DEPTH;
+    rightStack.position.z = -rightDepth / 2;
+  }
+
   function trim(keep: number[]) {
     for (const [n, tex] of textures) {
       if (n === -1 || keep.includes(n)) continue;
@@ -164,6 +230,11 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     }
   }
   function rest(n: number) {
+    if (!n) {
+      turnRequest++;
+      waitingForPlate = false;
+      plates.clear();
+    }
     target = spread = n;
     time = 1;
     if (leaf) leaf.visible = false;
@@ -171,13 +242,27 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     left.material.map = n ? texture(2 * n - 1) : texture(-1);
     rightPage.map = n ? texture(2 * n) : texture(-1);
     right.material = n ? rightPage : binding.front.held;
-    if (!n) setFold(0);
-    else updateSpine();
+    if (!n) {
+      leftStack.scale.z = rightStack.scale.z = 1;
+      leftStack.position.z = rightStack.position.z = -DEPTH / 2;
+      setFold(0);
+    } else {
+      sizeStacks(n);
+    }
+    updateSpine();
     front.map = back.map = texture(-1);
     trim([2 * n - 1, 2 * n]);
   }
-  function turn(n: number) {
-    if (!edition || n < 1 || n > Math.floor(edition.length / 2) || n === spread || time < 1) return;
+  async function turn(n: number) {
+    if (!held || closing || waitingForPlate || !edition || n < 1 || n > Math.floor(edition.length / 2) || n === spread || time < 1) return;
+    const request = ++turnRequest;
+    const visible = preparePlates(n);
+    if (visible.length) {
+      waitingForPlate = true;
+      await Promise.all(visible);
+      if (request !== turnRequest) return;
+      waitingForPlate = false;
+    }
     if (!leaf) {
       leaf = turningLeaf(front, back, paper);
       leaf.position.z = 0.0009;
@@ -205,7 +290,14 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
   const cameraRotation = new THREE.Quaternion(), spin = new THREE.Euler(0, 0, 0, 'YXZ');
   let held = false, travel = 1, fromDepth = 1;
   let yaw = 0, pitch = 0;
-  let examining = false;
+  let examining = false, closing = false;
+  let fromFold = 0, fromLeftDepth = 0, fromRightDepth = DEPTH;
+  function putDown() {
+    fromFold = leftHinge.rotation.y;
+    fromLeftDepth = leftStack.scale.z * DEPTH;
+    fromRightDepth = rightStack.scale.z * DEPTH;
+    moveToHand(false);
+  }
   const heldBlock = rightStack.material;
   const tableBlock = [paperOnTable, binding.spine.table, paperOnTable, paperOnTable, paperOnTable, binding.plain.table];
   function useTableMaterials() {
@@ -218,6 +310,7 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     held = pickup;
     fromDepth = depthRange.value;
     if (pickup) {
+      closing = false;
       right.material = binding.front.held;
       rightStack.material = heldBlock;
       spine.material = binding.spine.held;
@@ -227,7 +320,7 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     fromRotation.copy(root.quaternion);
   }
   function reset() {
-    held = false;
+    held = closing = false;
     travel = depthRange.value = 1;
     root.position.copy(homePosition);
     root.quaternion.copy(homeRotation);
@@ -252,17 +345,26 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
       spineRelief = reliefMm / 1000;
       updateSpine();
     },
+    get canTurn() { return held && !closing && !waitingForPlate && time === 1; },
     get spread() { return target; },
     get lastSpread() { return Math.floor((edition?.length ?? 0) / 2); },
+    plateImage(url: string) { return plates.get(url)?.image; },
     open() {
       examining = false;
       edition = pages();
       yaw = pitch = 0;
       spin.set(0, 0, 0);
       moveToHand(true);
-      turn(1);
+      return turn(1);
     },
-    close() { examining = false; rest(0); moveToHand(false); },
+    close() {
+      if (closing || !held) return;
+      closing = true;
+      turnRequest++;
+      waitingForPlate = false;
+      // Let a moving leaf land before the reader folds the book shut.
+      if (time === 1) putDown();
+    },
     reset,
     rotate(dx: number, dy: number) {
       yaw += dx * Math.PI * 1.4;
@@ -276,10 +378,13 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     turn,
     update(dt: number, camera: THREE.PerspectiveCamera) {
       if (!held && travel === 1) return;
-      travel = Math.min(1, travel + dt / 0.36);
+      travel = Math.min(1, travel + dt / (held ? .45 : .65));
       const t = THREE.MathUtils.smoothstep(travel, 0, 1);
       if (held) {
-        if (!examining && (travel < 1 || leftHinge.rotation.y !== HALF_FOLD)) setFold(HALF_FOLD * t);
+        if (!examining && (travel < 1 || leftHinge.rotation.y !== HALF_FOLD)) {
+          setFold(HALF_FOLD * t);
+          if (leftHinge.visible) updateSpine();
+        }
         const tan = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2);
         const distance = Math.max(HEIGHT / 0.60, 2 * WIDTH / (camera.aspect * 0.88)) / (2 * tan);
         spin.y = THREE.MathUtils.damp(spin.y, yaw, 18, dt);
@@ -301,7 +406,24 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
       } else {
         root.position.lerpVectors(fromPosition, homePosition, t);
         root.quaternion.slerpQuaternions(fromRotation, homeRotation, t);
-        if (travel === 1) useTableMaterials();
+        if (leftHinge.visible) {
+          // Fold the visible spread around the gutter as the hand lowers the book.
+          // The turned leaves settle into the closed right stack at the end.
+          setFold(fromFold * (1 - t));
+          leftHinge.rotation.y = THREE.MathUtils.lerp(fromFold, Math.PI, t);
+          const leftDepth = fromLeftDepth * (1 - t);
+          const rightDepth = THREE.MathUtils.lerp(fromRightDepth, DEPTH, t);
+          leftStack.scale.z = Math.max(.001, leftDepth / DEPTH);
+          leftStack.position.z = -leftDepth / 2;
+          rightStack.scale.z = rightDepth / DEPTH;
+          rightStack.position.z = -rightDepth / 2;
+          updateSpine();
+        }
+        if (travel === 1) {
+          rest(0);
+          closing = examining = false;
+          useTableMaterials();
+        }
       }
       depthRange.value = THREE.MathUtils.lerp(fromDepth, held ? 0.04 : 1, t);
       if (!leaf || time >= 1) return;
@@ -316,15 +438,25 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
         bones[i].rotation.y = -0.09 * Math.sin(t * Math.PI) * curl;
         bones[i].rotation.x = i > 8 ? 0.012 * Math.sin(t * Math.PI - 0.5) * curl : 0;
       }
-      if (time === 1) rest(target);
+      sizeStacks(THREE.MathUtils.lerp(spread, target, eased));
+      updateSpine();
+      if (time === 1) {
+        rest(target);
+        if (closing) putDown();
+      }
     },
     dispose() {
+      turnRequest++;
+      plates.clear();
       root.removeFromParent();
       leaf?.skeleton.dispose(); leaf?.geometry.dispose();
       for (const t of textures.values()) t.dispose();
       textures.clear();
       binding.dispose();
+      edges.dispose();
+      edgeMap.dispose();
       spineGeometry.dispose();
+      openSpine.geometry.dispose();
       leftStack.geometry.dispose();
       rightStack.geometry.dispose();
       for (const m of [paperOnTable, paper, left.material, rightPage, front, back]) m.dispose();

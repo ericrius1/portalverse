@@ -73,7 +73,9 @@ export function createOrganicPortal(portal: PortalDefinition, options: { passage
   // Not a selectable surface or a physical obstacle.
   rim.raycast = () => {};
   group.add(aperture, rim);
+  let meshElapsed = 0;
   const reshape = () => {
+    meshElapsed = elapsed;
     // Every variant retains the radial base. This inscribed disk is guaranteed
     // solid even when the surrounding noise has holes or detached pieces.
     aperture.userData.portalCoreRadius = RADIUS + .08 * (1 - Math.min(settings.portalWobble, 1)) - .22 * settings.portalWobble;
@@ -119,6 +121,12 @@ export function createOrganicPortal(portal: PortalDefinition, options: { passage
   const containsOpeningPoint = (x: number, y: number, inset = .1) =>
     Math.hypot(x, y) < organicPortalRadius(Math.atan2(y, x), elapsed, phase, settings.portalWobble) * ORGANIC_PORTAL_SCALE * revealScale - inset;
   let disposed = false;
+  const advanceClock = (seconds: number, shapeTime?: number) => {
+    if (disposed || !Number.isFinite(seconds) || (previousElapsed !== undefined && seconds < previousElapsed)) return;
+    const delta = previousElapsed === undefined ? Math.max(0, seconds) : seconds - previousElapsed;
+    previousElapsed = seconds;
+    elapsed = shapeTime === undefined ? elapsed + delta * settings.portalSpeed : shapeTime * settings.portalSpeed;
+  };
   return {
     portal, group, aperture, passage: options.passage ?? true,
     triggerCenter,
@@ -132,13 +140,10 @@ export function createOrganicPortal(portal: PortalDefinition, options: { passage
       rim.scale.copy(aperture.scale);
       // Reveal about the existing center; only the radius changes.
     },
-    update: (_dt, seconds) => {
-      if (disposed || !Number.isFinite(seconds) || (previousElapsed !== undefined && seconds < previousElapsed)) return;
-      const delta = previousElapsed === undefined ? Math.max(0, seconds) : seconds - previousElapsed;
-      previousElapsed = seconds;
-      if (delta === 0 || settings.portalSpeed === 0) return;
-      elapsed += delta * settings.portalSpeed;
-      reshape();
+    advanceWhileHidden: advanceClock,
+    update: (_dt, seconds, shapeTime) => {
+      advanceClock(seconds, shapeTime);
+      if (!disposed && meshElapsed !== elapsed) reshape();
     },
     dispose() {
       if (disposed) return;

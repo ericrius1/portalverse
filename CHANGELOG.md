@@ -2,6 +2,30 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Portal crossings and previews, Night-train, Visage, and walking video export (2026-12-03)
+
+### Added
+
+- The local walking export studio at `/labs/walk-export.html` and `pnpm run export:walk` render silent loops. Choose a route, scrub crossings, tune camera motion, or export up to 4K with 2× supersampling. The encoder supports H.264, ProRes, and VP9 and automatically numbers duplicate output names.
+- Night-train has moonlit hillside cottages, optional trackside hamlets, and ground shadows that follow tree trunks and the curve of the track. Projected tree silhouettes draw in the main pass. Hamlet settings are available through the existing opt-in train tuning controls.
+- Visage draws four limestone designs baked from specific original heads. Each avenue bank cycles through all four, including beyond its portals. Desktop uses 2K maps per design and mobile uses shared atlases. The eyes and wet streaks still reflect light.
+
+### Fixed
+
+- Railway's build includes the Walk Studio TypeScript sources. The runtime installs production dependencies, including the server's TypeScript launcher. Night-train book plates are served as AVIF, and Visage stone maps use versioned asset URLs for long-term caching and room budget checks.
+- Walk Studio can retry a failed preview, wraps the crossing and seam controls on short loops, and copies a command for the pinned pnpm version. Each walk owns its room list, and renderer progress messages update only the reported frame counts, percentage, and filename.
+- The walking export takes the east side of the Ember Havens fountain, threading the paving between the star-shaped step, fire stands, and benches.
+- The walking export camera follows the Palace Lagoon spiral at the selected eye height. Its smooth deck path supplies elevation directly so the camera keeps pace with the climb at high walking speeds.
+- Diagonal portal crossings check the opening at the plane intersection. The mobile joystick measures movement from touch-down, including near a screen edge, and tests cover release, cancellation, and lost pointer capture.
+- Tiny nested portals can use a cached snapshot and ease back to live rendering. Looking away and back preserves the blend. Hidden organic gates advance their shape clock and defer rebuilding their mesh until needed.
+- The train book’s spine meets both open covers, its cut page edges are visible from the side, and the illustrations fall between complete paragraphs. Nearby plates preload as the reader progresses. AVIF reduces the eight plates from 8.41 to 6.05 MiB. Seated prompts distinguish reading from standing, and stray taps preserve the reader’s place.
+- Abyss stepping stones and Visage prayer advance on simulation time during capture. Fishpond clamps the fern frond taper at the bottom edge to keep coordinates finite.
+
+### Design and engineering decisions
+
+- The exporter creates a private capture catalog and a manually stepped camera. It follows Jungle Path and Abyss curves, the moving train doorway, and Palace Lagoon’s boardwalk and spiral. Matching the loop replays the opening approach and aligns the moving portal outline through the dissolve.
+- The live game keeps its existing registry, four-way junctions, multiplayer event handling, flight controls, and character UI. The capture route visits each selected room once through its forward doors.
+
 ## Nighthawks Quarter: 1980s Hong Kong neon brightness, talkable Dwarf Fortress NPCs & flush staircase landings (`eric-hopper-nighthawks`) (2026-12-02)
 
 ### Added

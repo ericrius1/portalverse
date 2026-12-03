@@ -352,7 +352,10 @@ export interface PortalVisualHandle {
   setProximity?: (proximity01: number) => void;
   /** Scale the opening about its center without moving the doorway plane. */
   setRevealScale?: (scale: number) => void;
-  update?: (dt: number, elapsed: number) => void;
+  /** A camera driver may supply an absolute shape time for a repeatable aperture pose. */
+  update?: (dt: number, elapsed: number, shapeTime?: number) => void;
+  /** Advance while hidden in a preview. A normal update must restore current geometry even at the same elapsed time. */
+  advanceWhileHidden?: (elapsed: number, shapeTime?: number) => void;
   dispose?: () => void;
 }
 

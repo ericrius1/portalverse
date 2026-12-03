@@ -334,6 +334,14 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
     // Moon shining dead-ahead down the open track corridor must NOT black out the valley ground
     expect(forestTransmittance([0, -1.25, 0], [0.01, 0.275, -0.961], 0)).toBe(1);
     expect(forestTransmittance([0, -1.25, 0], [0, 0.275, -0.961], 0)).toBe(1);
+    // Open meadows between copses must stay clear at ground level (no phantom continuous brush skirt)
+    for (const ch of [0, 1] as const) {
+      let openGround = 0;
+      for (let x = 0; x < FOREST_TEX_W; x++) {
+        if (pixels[x * 4 + ch] === 0) openGround++;
+      }
+      expect(openGround).toBeGreaterThan(FOREST_TEX_W * 0.25);
+    }
   });
 
   it('evaluates color temperature, bounded flicker, and dynamic moon elevation cleanly', () => {
@@ -361,6 +369,24 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
     expect(highMoon[1]).toBeGreaterThan(lowMoon[1] * 3);
 
     expect(DEFAULT_TRAIN_CONTROLS).toEqual({
+      hamletEnabled: false, hamletSpacing: 100, hamletWindowStyle: 0, hamletRoofStyle: 0,
+      ridgeEnabled: true, ridgeSpacing: 55, ridgeRoofStyle: 0,
+      hamletSizeMin: 2, hamletSizeMax: 9,
+      hamletDistanceMin: 22, hamletDistanceMax: 250,
+      hamletAngleMin: -85, hamletAngleMax: 85,
+      hamletWindowsMin: 1, hamletWindowsMax: 3,
+      hamletWindowBrightnessMin: 55, hamletWindowBrightnessMax: 100,
+      hamletDepthMin: 1, hamletDepthMax: 1,
+      hamletPaintMin: 9, hamletPaintMax: 49,
+      hamletRoofMin: 20, hamletRoofMax: 55,
+      ridgeSizeMin: 1, ridgeSizeMax: 9,
+      ridgeSetbackMin: 1, ridgeSetbackMax: 52,
+      ridgeScatterMin: 0, ridgeScatterMax: 55,
+      ridgeAngleMin: -85, ridgeAngleMax: 85,
+      ridgeWindowsMin: 1, ridgeWindowsMax: 3,
+      ridgeWindowBrightnessMin: 0, ridgeWindowBrightnessMax: 90,
+      ridgePaintMin: 9, ridgePaintMax: 25,
+      ridgeRoofMin: 20, ridgeRoofMax: 55,
       colorTempK: 3500,
       dimness: 0.5,
       flickerMin: 0.5,

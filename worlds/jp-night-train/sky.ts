@@ -9,9 +9,11 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, abs, atan, cos, cross, dFdx, dFdy, dot, exp, float, hash, length, max, mix, mx_noise_float,
-  normalize, positionLocal, pow, select, sign, sin, smoothstep, sqrt, texture, uint, vec2, vec3,
+  normalize, positionLocal, pow, select, sign, sin, smoothstep, sqrt, texture, uint, vec2, vec3, wgslFn,
 } from 'three/tsl';
 import { RIDGE_ANG_H, RIDGE_WRAPS } from './forest';
+import { cottagePaint } from './cottagePaint';
+import type { NodeCall } from './shaders';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL node builders mirror warpVariants/claude/deepSky.ts. */
 type N = any;
@@ -90,6 +92,94 @@ function farGalaxies(dir: N, pixel: N): N {
   return hue.mul(glow.mul(0.12).mul(present).mul(visible));
 }
 
+// Miniature painted cottages follow the same angular height field as the distant hill.
+// Lay each village out in a sector of the panorama, leaving open hillside between villages.
+const ridgeVillage = wgslFn(/* wgsl */ `
+fn nt_ridge_village(az: f32, aboveRidge: f32, pixel: f32, landscape: vec3f, haze: vec3f, settings: vec4f, placement: vec4f, facades: vec4f, finishes: vec4f, windowBrightness: vec2f) -> vec3f {
+  if (settings.y < .5 || aboveRidge < -.10 || aboveRidge > .028) { return landscape; }
+  let tau = 6.2831853;
+  let sectors = round(360. / settings.z);
+  let sector = fract(az / tau + .5) * sectors;
+  let village = fract(sin(floor(sector) * 73.17 + 2.9) * 4563.);
+  let count = settings.x + floor((settings.y - settings.x + 1.) * village);
+  if (count < .5) { return landscape; }
+  let localAz = (fract(sector) - (.34 + .32 * village)) * tau / sectors;
+  let aa = max(.00018, pixel * .55);
+  var result = landscape;
+
+  // Two staggered terraces, painted back to front. Only one cottage per terrace
+  // can cover this ray, even at the densest setting.
+  for (var tier = 0; tier < 2; tier++) {
+    let row = f32(tier);
+    let slots = floor((count + 1. - row) * .5);
+    if (slots < 1.) { continue; }
+    let pitch = min(.052, .48 * tau / (sectors * ceil(count * .5)));
+    let offset = (row - .5) * pitch * (.75 + village * .45);
+    let slot = (localAz - offset) / pitch + .5 * slots;
+    if (slot < 0. || slot >= slots) { continue; }
+    let id = floor(slot) * 2. + row;
+    let seed = fract(sin(village * 163. + id * 29.77) * 2153.);
+    let scatter = mix(placement.x, placement.y, fract(seed * 77.19));
+    let jitter = fract(seed * 46.31) - .5;
+    let yaw = mix(facades.x, facades.y, fract(seed * 17.3));
+    let aspect = cos(yaw);
+    let scale = mix(.76, 1., row);
+    let halfWidth = pitch * (.19 + .08 * aspect) * scale;
+    let x = (fract(slot) - .5 - jitter * scatter * .36) * pitch;
+    // About one cottage in eight can occupy the crest when the range includes zero.
+    // Its neighbors sample the hillside, biased toward the lower part of the chosen interval.
+    let rank = fract(seed * 51.73);
+    let crest = placement.z == 0. && rank < .125;
+    let slopePosition = mix(.55 + .26 * village, sqrt(rank), .55 + .45 * scatter);
+    let depth = select(.065 * mix(placement.z, placement.w, slopePosition), 0., crest);
+    let y = aboveRidge + depth;
+    let wallH = (.007 + halfWidth * (.22 + .30 * seed)) * scale;
+    let footprint = smoothstep(-aa, aa, y) * smoothstep(-aa, aa, halfWidth - abs(x));
+    let roofType = select(settings.w, 1. + floor(fract(seed * 37.73) * 3.), settings.w < .5);
+    let u = clamp(x / halfWidth, -1., 1.);
+    let apex = select(.35 * sin(yaw), select(-.49, .49, yaw < 0.), roofType > 2.5);
+    let slope = min((u + 1.) / (1. + apex), (1. - u) / (1. - apex));
+    // Hip roofs have a shorter ridge, saltboxes a steep short side and a long slope.
+    let profile = select(min(1., slope * (1.25 + aspect)), min(1., (1. - abs(u)) * 2.9), roofType == 2.);
+    let roofline = wallH * (1. + profile * select(.56, .8, roofType > 2.5));
+    let silhouette = footprint * smoothstep(-aa, aa, roofline - y);
+    let roof = smoothstep(-aa, aa, y - wallH);
+    let wall = nt_finish(seed, finishes.xy, false) * (.55 + .15 * seed);
+    var color = mix(wall, nt_finish(seed, finishes.zw, true) * .68, roof);
+    let windows = facades.z + floor(fract(seed * 47.91) * (facades.w - facades.z + 1.));
+    if (windows > .5) {
+      // Upright portrait cottage windows (1–2 stories) sized from floor height so they never stretch into wide strips.
+      let floors = select(1., 2., fract(seed * 89.13) < .45);
+      let floorH = wallH / floors;
+      let bay = (u * .5 + .5) * windows;
+      let bayW = (2. * halfWidth) / windows;
+      let winHalfH = .25 * floorH;
+      let winHalfW = min(bayW * .25, winHalfH * .62);
+      let localX = (fract(bay) - .5) * bayW;
+      let rowY = y / floorH;
+      let localY = (fract(rowY) - .54) * floorH;
+      let horizontal = winHalfW - abs(localX);
+      let vertical = winHalfH - abs(localY);
+      if (y >= 0. && y < wallH) {
+        let winCol = floor(bay);
+        let winFloor = floor(rowY);
+        let winIdx = winCol + winFloor * 5.;
+        let winHash = fract(sin(winIdx * 41.7 + seed * 193.3) * 2917.);
+        let firstCol = floor(fract(seed * 71.29 + .71) * windows);
+        let primaryLit = winCol == firstCol && winFloor == 0. && fract(seed * 31.7) < .841;
+        let lit = winHash < .58 || primaryLit;
+        let shade = fract(seed * 53.27 + winIdx * .317);
+        let brightness = mix(windowBrightness.x, windowBrightness.y, shade);
+        let warmCol = mix(vec3f(.38, .19, .072), vec3f(.50, .32, .16), fract(winHash * 17.3));
+        let glass = mix(wall * .32, warmCol, select(0., brightness, lit));
+        color = mix(color, glass, smoothstep(-aa, aa, min(horizontal, vertical)));
+      }
+    }
+    result = mix(result, mix(color, haze, mix(.54,.42,row)), silhouette);
+  }
+  return result;
+}`, [cottagePaint]) as unknown as NodeCall;
+
 export interface NightSkyUniforms {
   /** World valley heading (radians) — rotates the starfield, moon, and distant forested ridge as the train turns. */
   skyHeading: N;
@@ -100,13 +190,19 @@ export interface NightSkyUniforms {
   horizonGlow: N;
   /** Shared 4096×256 silhouette DataTexture whose Alpha channel holds the 360° distant ridge treeline. */
   forestTex: THREE.DataTexture;
+  /** Minimum and maximum houses per cluster, angular spacing, and roof shape. */
+  ridgeHamlets: N;
+  ridgeLayout: N;
+  ridgeFacades: N;
+  ridgeFinishes: N;
+  ridgeWindowBrightness: N;
 }
 
 /**
  * Build the night train's sky colorNode: warp-room pinpoint starfield + faint Milky Way band + far galaxies
  * (no spinning hero galaxy), plus full moon, moonlit horizon mist, and a forested distant valley ridge.
  */
-export function createNightTrainSkyColor({ skyHeading, moonSky, terrainMist, horizonGlow, forestTex }: NightSkyUniforms): N {
+export function createNightTrainSkyColor({ skyHeading, moonSky, terrainMist, horizonGlow, forestTex, ridgeHamlets, ridgeLayout, ridgeFacades, ridgeFinishes, ridgeWindowBrightness }: NightSkyUniforms): N {
   // Tilt the faint Milky Way home band cleanly across the upper night sky
   const pole = new THREE.Vector3(0.58, 0.36, -0.73).normalize();
   const poleNode = vec3(pole.x, pole.y, pole.z);
@@ -167,11 +263,16 @@ export function createNightTrainSkyColor({ skyHeading, moonSky, terrainMist, hor
     const inTreeBand = ridgeV.greaterThan(0.0).and(ridgeV.lessThan(1.0)).toFloat();
     const ridgeTrees = texture(forestTex, vec2(ridgeU, ridgeV.clamp(0.002, 0.998))).a.mul(inTreeBand);
     const ridgeSolid = smoothstep(hill.add(0.0025), hill.sub(0.0025), dir.y);
-    const ridgeMask = max(ridgeSolid, ridgeTrees);
 
     // Exact same unified dark-ink -> horizon-mist blend as the distant ground & far trees (never lighter than ground!)
     const ridgeDark = vec3(0.0007, 0.0010, 0.0018);
     const ridgeCol = mix(ridgeDark, fogCol, float(0.20).add(terrainMist.mul(0.75)));
-    return mix(col, ridgeCol, ridgeMask).min(vec3(20));
+    const hillside = mix(col, ridgeCol, ridgeSolid);
+    const villages = ridgeVillage({
+      az, aboveRidge: dir.y.sub(hill), pixel, landscape: hillside, haze: fogCol,
+      settings: ridgeHamlets, placement: ridgeLayout, facades: ridgeFacades, finishes: ridgeFinishes,
+      windowBrightness: ridgeWindowBrightness,
+    });
+    return mix(villages, ridgeCol, ridgeTrees).min(vec3(20));
   })();
 }

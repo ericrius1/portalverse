@@ -1,0 +1,11 @@
+.nt-finish { grid-column: 1 / -1; }
+.nt-finish-heading { display: flex; justify-content: space-between; color: #e9dcc5; }
+.nt-finish output { color: #f1d48a; font-variant-numeric: tabular-nums; }
+.nt-range { position: relative; height: 22px; margin: 0 7px; cursor: pointer; touch-action: none; }
+.nt-range::before { content: ''; position: absolute; inset: 9px 0; border-radius: 2px; background: linear-gradient(to right, #63574a var(--low), #d9ad5b var(--low) var(--high), #63574a var(--high)); }
+.nt-range input { appearance: none; -webkit-appearance: none; position: absolute; inset: 0 -7px; width: calc(100% + 14px); height: 100%; margin: 0; background: transparent; pointer-events: none; }
+.nt-range input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; border: 1px solid #513e25; background: #e1bb76; }
+.nt-range input::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 1px solid #513e25; background: #e1bb76; }
+.nt-range input:focus-visible { z-index: 1; outline: none; }
+.nt-range input:focus-visible::-webkit-slider-thumb { outline: 2px solid white; }
+.nt-range input:focus-visible::-moz-range-thumb { outline: 2px solid white; }

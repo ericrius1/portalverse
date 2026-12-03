@@ -9,6 +9,7 @@ RUN pnpm install --frozen-lockfile
 COPY index.html registry.json tsconfig.json vite.config.ts ./
 COPY public ./public
 COPY app ./app
+COPY labs ./labs
 COPY packages ./packages
 COPY worlds ./worlds
 COPY scripts ./scripts
@@ -22,7 +23,7 @@ WORKDIR /app
 RUN npm install -g pnpm@12.23.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --prod --frozen-lockfile
 
 COPY tsconfig.json registry.json ./
 COPY packages/server ./packages/server
