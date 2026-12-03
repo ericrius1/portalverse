@@ -17,13 +17,14 @@ interface StoneMaps {
   atlas: boolean;
 }
 
+const textures = import.meta.glob<string>('./assets/limestone-*.webp', { eager: true, query: '?url', import: 'default' });
+
 export function loadStoneMaps(resolution: Resolution): Promise<StoneMaps[]> {
   const loader = new THREE.TextureLoader();
-  const base = import.meta.env.BASE_URL + 'visage/limestone-';
   const atlas = resolution === 1024;
   async function load(layer: 'color' | 'detail', index: number) {
     const name = atlas ? layer : `2k-${layer}${index}`;
-    const map = await loader.loadAsync(base + name + '.webp');
+    const map = await loader.loadAsync(textures[`./assets/limestone-${name}.webp`]);
     map.flipY = false;
     map.anisotropy = 4;
     map.colorSpace = layer === 'color' ? THREE.SRGBColorSpace : THREE.NoColorSpace;

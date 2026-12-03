@@ -16,6 +16,7 @@ export function WalkComposition(props: WalkProps) {
   const bootReleased = useRef(false);
   const previousRoom = useRef('');
   const origin = props.viteOrigin;
+  const { settings, totalFrames, totalDistance, requireWebGPU } = props;
   const query = new URLSearchParams({ capture: '1' });
   for (const key of ['loadDelayMs', 'stallFrame', 'stallMs'] as const) {
     if (props[key] !== undefined) query.set(key, String(props[key]));
@@ -26,8 +27,8 @@ export function WalkComposition(props: WalkProps) {
       const msg = event.data;
       if (msg.type === 'walk:host') {
         initialized.current = false;
-        iframe.current.contentWindow!.postMessage({ ...props, request: 'init', type: 'walk:init',
-          expectedTotalFrames: props.totalFrames, expectedTotalDistance: props.totalDistance }, origin);
+        iframe.current.contentWindow!.postMessage({ settings, requireWebGPU, request: 'init', type: 'walk:init',
+          expectedTotalFrames: totalFrames, expectedTotalDistance: totalDistance }, origin);
       }
       if (msg.type === 'walk:error') cancelRender(new Error(msg.message));
       if (msg.type === 'walk:inited') {
@@ -40,7 +41,7 @@ export function WalkComposition(props: WalkProps) {
     }
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [props, origin, cancelRender]);
+  }, [settings, totalFrames, totalDistance, requireWebGPU, origin, cancelRender]);
 
   useLayoutEffect(() => {
     const handle = delayRender(`Walking frame ${frame}`);

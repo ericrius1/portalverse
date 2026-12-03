@@ -310,6 +310,7 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
     held = pickup;
     fromDepth = depthRange.value;
     if (pickup) {
+      closing = false;
       right.material = binding.front.held;
       rightStack.material = heldBlock;
       spine.material = binding.spine.held;

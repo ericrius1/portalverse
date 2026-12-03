@@ -12,6 +12,8 @@ Notable changes and design decisions in **Portalverse**, newest first. Each sect
 
 ### Fixed
 
+- Railway's build includes the Walk Studio TypeScript sources. The runtime installs production dependencies, including the server's TypeScript launcher. Night-train book plates are served as AVIF, and Visage stone maps use versioned asset URLs for long-term caching and room budget checks.
+- Walk Studio can retry a failed preview, wraps the crossing and seam controls on short loops, and copies a command for the pinned pnpm version. Each walk owns its room list, and renderer progress messages update only the reported frame counts, percentage, and filename.
 - The walking export takes the east side of the Ember Havens fountain, threading the paving between the star-shaped step, fire stands, and benches.
 - The walking export camera follows the Palace Lagoon spiral at the selected eye height. Its smooth deck path supplies elevation directly so the camera keeps pace with the climb at high walking speeds.
 - Diagonal portal crossings check the opening at the plane intersection. The mobile joystick measures movement from touch-down, including near a screen edge, and tests cover release, cancellation, and lost pointer capture.

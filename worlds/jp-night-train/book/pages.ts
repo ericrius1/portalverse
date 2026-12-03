@@ -32,7 +32,7 @@ export function pages(): Page[] {
       let end = start + Math.ceil(remaining / pagesLeft);
       // Break between paragraphs, or leave at least two lines on each
       // side of a split paragraph. Indents mark the original paragraphs.
-      while (end < lines.length && !lines[end].startsWith(INDENT) &&
+      while (end > start + 1 && end < lines.length && !lines[end].startsWith(INDENT) &&
         (lines[end - 1].startsWith(INDENT) || lines[end + 1]?.startsWith(INDENT))) {
         end--;
       }

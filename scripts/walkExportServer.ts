@@ -54,11 +54,20 @@ export function walkExportServer(): Plugin {
         let diagnostic = '';
         child.stderr.on('data', data => { diagnostic = (diagnostic + data).slice(-4000); });
         createInterface({ input: child.stdout }).on('line', line => {
-          if (line.startsWith('{')) {
-            try { Object.assign(state, JSON.parse(line)); } catch { /* Non-progress renderer output. */ }
-          }
+          if (!line.startsWith('{')) return;
+          try {
+            const { frame, totalFrames, percent, outputFile } = JSON.parse(line);
+            if (Number.isInteger(frame) && Number.isInteger(totalFrames) && frame >= 0 && frame <= totalFrames &&
+                Number.isInteger(percent) && percent >= 0 && percent <= 100) {
+              state.frame = frame;
+              state.totalFrames = totalFrames;
+              state.percent = percent;
+            }
+            if (typeof outputFile === 'string') state.outputFile = outputFile;
+          } catch { /* Non-progress renderer output. */ }
         });
         child.on('error', err => { diagnostic = err.message; });
+        // Node also emits close after a failed spawn. A failed kill leaves the child active.
         child.once('close', code => {
           state.status = state.status === 'cancelling' ? 'cancelled' : code === 0 ? 'done' : 'error';
           if (state.status === 'error') state.error = diagnostic || 'Renderer exited with code ' + code;

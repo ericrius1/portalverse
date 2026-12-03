@@ -22,6 +22,7 @@ beforeAll(async () => {
   writeFileSync(join(root, 'assets', 'app-abc.js'), script);
   writeFileSync(join(root, 'assets', 'tiny-abc.js'), 'export {};');
   writeFileSync(join(root, 'assets', 'shot-abc.png'), picture);
+  writeFileSync(join(root, 'assets', 'plate-abc.avif'), picture);
   writeFileSync(join(root, 'assets', 'frogs.mp3'), '0123456789');
   await precompressDirectory(root);
   app = createPortalverseServer({ port: 0, host: '127.0.0.1', quiet: true, staticDir: root });
@@ -69,6 +70,12 @@ describe('precompressing the build', () => {
 });
 
 describe('serving compressed static files', () => {
+  it('serves fingerprinted book plates as immutable AVIF images', async () => {
+    const { status, headers } = await load('/assets/plate-abc.avif', undefined, 'HEAD');
+    expect(status).toBe(200);
+    expect(headers['content-type']).toBe('image/avif');
+    expect(headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  });
   it('prefers Brotli, keeping the type and long-term caching', async () => {
     const { headers, body } = await load('/assets/app-abc.js', 'gzip, deflate, br, zstd');
     expect(headers['content-encoding']).toBe('br');

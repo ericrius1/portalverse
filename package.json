@@ -26,6 +26,7 @@
     "@ericrius1/loom": "github:ericrius1/weft#dist/loom",
     "@ericrius1/weft": "git+https://github.com/ericrius1/weft.git#dist/weft",
     "three": "^0.187.0",
+    "tsx": "^4.19.3",
     "ws": "^8.18.0"
   },
   "devDependencies": {
@@ -43,7 +44,6 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "remotion": "4.0.548",
-    "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vitest": "^3.1.4"

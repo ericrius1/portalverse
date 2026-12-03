@@ -109,6 +109,7 @@ export function studio(viewport: HTMLElement) {
     persist(); target = undefined; needsInit = true; notice('Preparing walk…');
   }
   function tune() {
+    if (!session && !busy) needsInit = true;
     needsRedraw = true;
   }
   const speed = el<HTMLInputElement>('speed'), speedValue = el<HTMLInputElement>('speedValue');
@@ -211,7 +212,10 @@ export function studio(viewport: HTMLElement) {
   crf.onchange = persist; encoding();
   const play = el<HTMLButtonElement>('play');
   function toggle(on: boolean) { playing = on; play.textContent = on ? 'Pause' : 'Play'; }
-  play.onclick = () => toggle(!playing);
+  play.onclick = () => {
+    if (!playing && !session) needsInit = true;
+    toggle(!playing);
+  };
   const scrub = el<HTMLInputElement>('scrub');
   function seek(frame: number) {
     if (!session) return;
@@ -220,13 +224,17 @@ export function studio(viewport: HTMLElement) {
   scrub.oninput = () => seek(scrub.valueAsNumber);
   el('next').onclick = () => seek((target ?? session?.frame ?? 0) + 1);
   el('back').onclick = () => seek((target ?? session?.frame ?? 0) - 1);
+  function twoSecondsBefore(frame: number, totalFrames: number) {
+    return ((frame - 2 * settings.fps) % totalFrames + totalFrames) % totalFrames;
+  }
   el('cross').onclick = () => {
     if (!session) return;
     const { crossings,totalFrames } = session.plan;
-    const f = crossings.find(f => f - 2 * settings.fps > session!.frame) ?? crossings[0];
-    seek((f - 2 * settings.fps + totalFrames) % totalFrames);
+    const markers = crossings.map(f => twoSecondsBefore(f, totalFrames)).sort((a, b) => a - b);
+    const current = target ?? session.frame;
+    seek(markers.find(f => f > current) ?? markers[0]);
   };
-  el('seam').onclick = () => { if (session) seek(session.plan.totalFrames - 2 * settings.fps); };
+  el('seam').onclick = () => { if (session) seek(twoSecondsBefore(0, session.plan.totalFrames)); };
   el('hide').onclick = () => {
     const hidden = document.body.classList.toggle('hide-controls');
     el('hide').textContent = hidden ? 'Show controls (H)' : 'Hide controls (H)';
@@ -239,7 +247,7 @@ export function studio(viewport: HTMLElement) {
   async function copy(cli: boolean) {
     const config = JSON.stringify(walkSettings(settings), null, cli ? 0 : 2);
     const quoted = "'" + config.replaceAll("'", "'\\''") + "'";
-    await navigator.clipboard.writeText(cli ? 'npm run export:walk -- --settings ' + quoted : config);
+    await navigator.clipboard.writeText(cli ? 'pnpm run export:walk --settings ' + quoted : config);
     notice(cli ? 'Copied CLI command' : 'Copied settings');
   }
   el('copy').onclick = () => void copy(true).catch(e => notice(String(e)));
@@ -288,15 +296,18 @@ export function studio(viewport: HTMLElement) {
   }
   async function tick(now: number) {
     requestAnimationFrame(tick);
-    if (busy) return;
+    if (busy || (!session && !needsInit)) return;
     if (!needsInit && !needsRedraw && target === undefined && (!playing || now < due)) return;
     busy = true;
     try {
       if (needsInit) {
         needsInit = false;
+        needsRedraw = false;
         await session?.dispose();
-        session = new WalkSession(viewport, walkSettings(settings), { requireWebGPU:false }, false);
-        notice('Preparing rooms…'); await session.init();
+        session = undefined;
+        const next = new WalkSession(viewport, walkSettings(settings), { requireWebGPU:false }, false);
+        notice('Preparing rooms…'); await next.init();
+        session = next;
         showTimeline(session);
         notice(initialError); initialError = '';
       } else if (needsRedraw && session) {
@@ -315,7 +326,14 @@ export function studio(viewport: HTMLElement) {
       if (lastTick && now - lastTick < 1000) measuredFps += (1000 / (now - lastTick) - measuredFps) * .15;
       lastTick = now;
       due = Math.max(now, due) + 1000 / settings.fps - 1;
-    } catch (error) { notice(String(error)); toggle(false); }
+    } catch (error) {
+      const failed = session;
+      session = undefined;
+      target = undefined;
+      toggle(false);
+      notice(String(error));
+      await failed?.dispose().catch(cleanupError => console.error(cleanupError));
+    }
     finally { busy = false; }
   }
   requestAnimationFrame(tick);

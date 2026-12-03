@@ -278,6 +278,15 @@ describe('manual frame presentation', () => {
 });
 
 describe('capture settings', () => {
+  it('gives every walk its own room order', () => {
+    const rooms = [...presets.milestone];
+    const preset = walkSettings();
+    const custom = walkSettings({ preset: 'custom', rooms });
+    preset.rooms.reverse();
+    custom.rooms.pop();
+    expect(rooms).toEqual(['jp-jungle-path', 'jp-relay']);
+    expect(walkSettings().rooms).toEqual(rooms);
+  });
   it('loads saved settings with native resolution and a matched seam by default', () => {
     expect(walkSettings({ speed:16 })).toMatchObject({renderScale:1, matchLoopScene:true});
     const fast = walkSettings({renderScale:2, speed:maxWalkSpeed, matchLoopScene:false});

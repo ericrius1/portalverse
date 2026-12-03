@@ -59,6 +59,7 @@ export function walkSettings(input: Partial<WalkExportSettings> = {}): WalkExpor
   s.rooms = input.rooms ?? (s.preset === 'custom' ? [] : presets[s.preset]);
   if (!Array.isArray(s.rooms) || s.rooms.length < 2 || new Set(s.rooms).size !== s.rooms.length ||
       !s.rooms.every(id => worlds.some(w => w.id === id))) throw new Error('Choose at least two distinct local rooms');
+  s.rooms = [...s.rooms];
   if (!input.outputFile && input.outputFile !== '') s.outputFile = 'portalverse-walk' + extensions[s.codec];
   if (typeof s.outputFile !== 'string' || !/^[\w.-]+(?:\/[\w.-]+)*$/.test(s.outputFile) ||
       s.outputFile.split('/').some(p => p === '.' || p === '..') || !s.outputFile.endsWith(extensions[s.codec])) throw new Error('Choose a relative output filename with the correct extension');

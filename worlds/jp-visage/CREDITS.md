@@ -8,7 +8,7 @@
 - All procedural cobblestone/stone/reflection textures (`textures.ts`), fractured rubble and ruined monolith geometries (`headGeometry.ts`), deterministic corridor layout (`layout.ts`), and WebGPU TSL shaders (`index.ts`) were written specifically for `worlds/jp-visage`.
 
 - The playable room loads `assets/head-near.glb`, `head-medium.glb`, and `head-far.glb`. Blender unwraps the near skin before decimating so the same features line up at every distance. Skin and eye triangle counts are 33,087 and 3,940 near, 9,263 and 1,182 at medium distance, and 2,480 and 472 far away. The source's authorship and license uncertainty also applies to these meshes.
-- The four stone designs in `public/visage/` come from the original procedural avenue. A and B are the west and east heads at the prayer circle. C is the west head near the entrance, and D is the east head near the exit. The source seeds, crack angles, and densities come from those placements. Each bank cycles through the four designs in a fixed order, so walking through a gate or changing camera distance preserves each statue’s face.
+- The four stone designs in `worlds/jp-visage/assets/` come from the original procedural avenue. A and B are the west and east heads at the prayer circle. C is the west head near the entrance, and D is the east head near the exit. The source seeds, crack angles, and densities come from those placements. Each bank cycles through the four designs in a fixed order, so walking through a gate or changing camera distance preserves each statue’s face.
 - Mobile packs the four 1K squares into a pair of 2048 × 2048 atlases. Desktop draws each design with its own pair of 2K maps, filtered from 4K. Color maps store sRGB stone color. Lossless detail maps store tangent-space normal X/Y in red and green and tear coverage in blue. The room shades the eyes, wet streaks, and moonlight live.
 
 ## Regenerating the stone
@@ -41,10 +41,10 @@ for (const variant of [0, 1, 2, 3]) {
 Encode the downloaded images from the repo root.
 
 ```sh
-cwebp -q 94 -m 6 ~/Downloads/limestone-color.png -o public/visage/limestone-color.webp
-cwebp -lossless -m 6 ~/Downloads/limestone-detail.png -o public/visage/limestone-detail.webp
+cwebp -q 94 -m 6 ~/Downloads/limestone-color.png -o worlds/jp-visage/assets/limestone-color.webp
+cwebp -lossless -m 6 ~/Downloads/limestone-detail.png -o worlds/jp-visage/assets/limestone-detail.webp
 for variant in 0 1 2 3; do
-  cwebp -q 95 -sharp_yuv -m 6 ~/Downloads/limestone-2k-color${variant}.png -o public/visage/limestone-2k-color${variant}.webp
-  cwebp -lossless -m 6 ~/Downloads/limestone-2k-detail${variant}.png -o public/visage/limestone-2k-detail${variant}.webp
+  cwebp -q 95 -sharp_yuv -m 6 ~/Downloads/limestone-2k-color${variant}.png -o worlds/jp-visage/assets/limestone-2k-color${variant}.webp
+  cwebp -lossless -m 6 ~/Downloads/limestone-2k-detail${variant}.png -o worlds/jp-visage/assets/limestone-2k-detail${variant}.webp
 done
 ```
