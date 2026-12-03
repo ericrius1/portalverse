@@ -88,7 +88,7 @@ export function studio(viewport: HTMLElement) {
       const label = document.createElement('label'), check = document.createElement('input');
       check.type = 'checkbox'; check.checked = i >= 0;
       const segment = lengths.find(s => s.id === id);
-      const kind = id.startsWith('jp-warp-') ? 'Warp' : id === 'jp-night-train' ? 'Train' : ['jp-jungle-path','jp-abyss','eric-palace-lagoon'].includes(id) ? 'Curved' : 'Straight';
+      const kind = id.startsWith('jp-warp-') ? 'Warp' : id === 'jp-night-train' ? 'Train' : ['jp-jungle-path','jp-abyss','eric-palace-lagoon','eric-ember-havens'].includes(id) ? 'Curved' : 'Straight';
       label.append(check, document.createTextNode(title(id)));
       row.append(label);
       if (segment) {

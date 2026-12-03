@@ -9,6 +9,18 @@ import type { WalkExportSettings } from './walkSettings';
 interface Point { x: number; y: number; z: number; s: number }
 export interface WalkSegment { id: string; points: Point[]; length: number; start: number }
 
+function emberPlazaX(z: number) {
+  // Follow the paving between the fountain step (16.4 m) and the fire stands (18.6 m).
+  // Two 14 m turns join the portal centerlines tangentially to the east side of the fountain.
+  const radius = 17.2, turn = 14;
+  const startZ = Math.sqrt(radius * (radius + 2 * turn));
+  const touchZ = startZ * radius / (radius + turn);
+  const absZ = Math.abs(z);
+  if (absZ >= startZ) return 0;
+  if (absZ > touchZ) return turn - Math.sqrt(turn ** 2 - (startZ - absZ) ** 2);
+  return Math.sqrt(radius ** 2 - absZ ** 2);
+}
+
 function makeSegment(id: string, amount: number, start: number): WalkSegment {
   if (id === 'eric-palace-lagoon') {
     // The custom exit sits 26 m above the lagoon. End at the exact portal plane,
@@ -38,7 +50,8 @@ function makeSegment(id: string, amount: number, start: number): WalkSegment {
     const raw = center(z);
     let x = raw, y = height(z);
     const landing = gateZ - Math.abs(z);
-    if (landing <= 5) { x = 0; y = 0; }
+    if (id === 'eric-ember-havens') x = emberPlazaX(z);
+    else if (landing <= 5) { x = 0; y = 0; }
     else {
       const spread = 3 * amount;
       const blend = Math.min(1, landing - 5);

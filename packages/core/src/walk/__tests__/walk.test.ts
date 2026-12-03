@@ -11,7 +11,7 @@ import { WorldEngine } from '../../engine/WorldEngine';
 import { PortalPreviews } from '../../engine/PortalPreviews';
 import { createArchwayPortal } from '../../engine/PortalMesh';
 import { buildTourCatalog, encoderQuality, hardwareCapture, maxWalkSpeed, presets, walkSettings } from '../walkSettings';
-import { buildWalkPlan, sampleRoute } from '../walkPaths';
+import { buildWalkPlan, sampleRoute, sampleSegment } from '../walkPaths';
 import { headBobble, WalkCameraDriver } from '../walkCamera';
 import { WalkSession } from '../../../../../labs/walkSession';
 
@@ -105,6 +105,23 @@ describe('walking circuits', () => {
         if (gateZ - Math.abs(p.z) <= 5) expect([p.x,p.y]).toEqual([0,0]);
         if (id === 'jp-jungle-path') expect(Math.abs(p.x - pathCenter(p.z))).toBeLessThan(pathWidth(p.z) - .65);
         if (id === 'jp-abyss') expect(Math.abs(p.x - pathX(p.z))).toBeLessThan(PATH_HALF_WIDTH - .7);
+      }
+    }
+  });
+
+  it('walks the east paving clear of the Ember fountain, fire stands and benches', () => {
+    const settings = walkSettings({ rooms: ['jp-reef', 'eric-ember-havens'] });
+    const plaza = buildWalkPlan(settings).segments[1];
+    const diagonal = 18.6 / Math.sqrt(2);
+    for (let s = 0; s <= plaza.length; s += .1) {
+      const { x, z } = sampleSegment(plaza, s);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(Math.hypot(x, z) - 16.4).toBeGreaterThan(.7);
+      expect(Math.hypot(x - diagonal, Math.abs(z) - diagonal) - .66).toBeGreaterThan(.6);
+      for (const angle of [Math.PI / 8, 3 * Math.PI / 8]) {
+        const along = Math.abs(Math.abs(z) * Math.cos(angle) - x * Math.sin(angle));
+        const across = Math.abs(x * Math.cos(angle) + Math.abs(z) * Math.sin(angle) - 19.2);
+        expect(Math.hypot(Math.max(0, along - 1.6), Math.max(0, across - .3))).toBeGreaterThan(1);
       }
     }
   });
