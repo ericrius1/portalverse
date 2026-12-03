@@ -37,4 +37,4 @@
   .train-reader button { padding: 7px; }
 }
 
-body:has(.train-reader) :is(#hud, #fps-reticle) { visibility: hidden; }
+body:has(.train-reader) :is(#hud, #fps-reticle, #mobile-controls, .nt-controls-panel) { visibility: hidden; }

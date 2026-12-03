@@ -29,12 +29,14 @@ import {
   LIGHTS, MAT, bookLightFn, groundFn, haloFlickerFn, shadeEmitFn, surfaceFn, volumeFn, type MatName, type NodeCall,
 } from './shaders';
 import { geometryOf, trainKit, type PartName, type TrainParts } from './geometry';
-import { evaluateTrainMotion, railBumpAt } from './motion';
+import { evaluateTrainMotion, railBumpAt, trackHeading } from './motion';
 import {
   ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, LAYER_TILE_REPS, MAX_LAYER_CARDS,
   fillLayerCardBuffers, forestSilhouettePixels, forestTransmittance, loadTreeAtlas, moonDirInRoom, moonSkyForElevation,
   paintForestSilhouettePixels,
 } from './forest';
+import { createGroundTreeShadows, type TreeShadowLayerInput } from './treeShadows';
+import { createHamlets } from './hamlets';
 import { createTrainDoor } from './doors';
 import { mountWindowSeats } from './seating';
 import { createNightTrainSkyColor } from './sky';
@@ -130,8 +132,14 @@ export default defineRoom('jp-night-train', {
     }
     setHorizon(ctrl);
     const skyHeading = uniform(0);
+    const ridgeHamlets = uniform(new THREE.Vector4());
+    const ridgeLayout = uniform(new THREE.Vector4());
+    const ridgeFacades = uniform(new THREE.Vector4());
+    const ridgeFinishes = uniform(new THREE.Vector4());
+    const ridgeWindowBrightness = uniform(new THREE.Vector2());
     const moonSkyUniform = uniform(new THREE.Vector3(initMoonSky[0], initMoonSky[1], initMoonSky[2]));
-    const groundMoon = uniform(new THREE.Vector4(-0.8, 0.43, -0.4, initMoonSurf));
+    const initMoonRoom = moonDirInRoom(trackHeading(0), initMoonSky);
+    const groundMoon = uniform(new THREE.Vector4(initMoonRoom[0], initMoonRoom[1], initMoonRoom[2], initMoonSurf));
 
     // Per-object canonical Z offset & car-local moon direction so all 3 cars + 2 gangways share 1 compiled material set
     // while wood grain, interior lamps, moonbeams, and volumetric shafts pivot & roll rigidly with each articulated car.
@@ -191,8 +199,14 @@ export default defineRoom('jp-night-train', {
     let densityRaf: number | null = null;
     let currentMoonSky = initMoonSky;
     let rebuildTreeCards: ((density: number) => void) | null = null;
-    const unsubControls = TRAIN_TUNING_ENABLED ? subscribeTrainControls(next => {
+    const unsubControls = subscribeTrainControls(next => {
       ctrl = next;
+      ridgeHamlets.value.set(next.ridgeSizeMin, next.ridgeEnabled ? next.ridgeSizeMax : 0, next.ridgeSpacing, next.ridgeRoofStyle);
+      ridgeLayout.value.set(next.ridgeScatterMin, next.ridgeScatterMax, next.ridgeSetbackMin, next.ridgeSetbackMax).multiplyScalar(.01);
+      ridgeFacades.value.set(next.ridgeAngleMin * Math.PI / 180, next.ridgeAngleMax * Math.PI / 180, next.ridgeWindowsMin, next.ridgeWindowsMax);
+      ridgeFinishes.value.set(next.ridgePaintMin, next.ridgePaintMax, next.ridgeRoofMin, next.ridgeRoofMax).multiplyScalar(.01);
+      ridgeWindowBrightness.value.set(next.ridgeWindowBrightnessMin / 100, next.ridgeWindowBrightnessMax / 100);
+      if (!TRAIN_TUNING_ENABLED) return;
       if (next.cameraView !== prevCamView) {
         prevCamView = next.cameraView;
         applyCameraPreset(next.cameraView);
@@ -231,7 +245,7 @@ export default defineRoom('jp-night-train', {
           rebuildTreeCards?.(bakedDensity);
         }
       }
-    }) : undefined;
+    });
     disposers.push(() => {
       unsubControls?.();
       if (densityRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(densityRaf);
@@ -404,7 +418,10 @@ export default defineRoom('jp-night-train', {
     const skyMat = own(new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthTest: true, depthWrite: false }));
     skyMat.positionNode = positionLocal.add(cameraPosition);
     skyMat.colorNode = vec4(
-      createNightTrainSkyColor({ skyHeading, moonSky: moonSkyUniform, terrainMist, horizonGlow, forestTex }),
+      createNightTrainSkyColor({
+        skyHeading, moonSky: moonSkyUniform, terrainMist, horizonGlow, forestTex,
+        ridgeHamlets, ridgeLayout, ridgeFacades, ridgeFinishes, ridgeWindowBrightness,
+      }),
       1,
     );
     const sky = new THREE.Mesh(own(new THREE.SphereGeometry(420, 32, 16)), skyMat);
@@ -413,14 +430,10 @@ export default defineRoom('jp-night-train', {
 
     const ground = new THREE.Mesh(own(new THREE.PlaneGeometry(720, 720).rotateX(-Math.PI / 2)), own(new THREE.MeshBasicNodeMaterial()));
     ground.position.y = GROUND_Y;
-    (ground.material as THREE.MeshBasicNodeMaterial).colorNode = vec4(
-      call(groundFn)({
-        p: positionWorld, cam: cameraPosition, moon: groundMoon, travel: travelGround, travelLayers,
-        trackCurve, layerX: forestLayerX, terrainOpt, warmCol, forestTex: forestTexNode, forestSmp: forestSmpNode,
-      }),
-      1,
-    );
-    ctx.scene.add(ground, sky);
+    const hamlets = createHamlets();
+    hamlets.update(0, 0, 0, ctrl);
+    ctx.scene.add(ground, sky, hamlets.group);
+    disposers.push(hamlets.dispose);
 
     // 3 parallax layers of instanced vector tree silhouettes (Plane, top-down `+` Cross, or Y-Billboarded; 3 draw calls total)
     const treeAtlasTex: THREE.Texture = treeAtlasImg
@@ -437,7 +450,8 @@ export default defineRoom('jp-night-train', {
     treeAtlasTex.needsUpdate = true;
 
     const crossTreeGeo = own(createCrossTreeGeometry());
-    const layerCardUpdaters: ((density: number) => void)[] = [];
+    const layerCardUpdaters: ((density: number) => number)[] = [];
+    const shadowLayerInputs: TreeShadowLayerInput[] = [];
 
     for (const layer of FOREST_LAYERS) {
       const maxCards = MAX_LAYER_CARDS[layer.id];
@@ -447,6 +461,7 @@ export default defineRoom('jp-night-train', {
       const posAttr = new THREE.InstancedBufferAttribute(posArr, 4);
       const sizeAttr = new THREE.InstancedBufferAttribute(sizeArr, 4);
       const tileAttr = new THREE.InstancedBufferAttribute(tileArr, 2);
+      shadowLayerInputs.push({ layer, posAttr, sizeAttr, tileAttr });
 
       const treePos = instancedBufferAttribute(posAttr) as unknown as ReturnType<typeof vec4>;   // [baseS, side, latJitter, crossYaw]
       const treeSize = instancedBufferAttribute(sizeAttr) as unknown as ReturnType<typeof vec4>; // [cellW, cellH, trunkU, flipX]
@@ -522,7 +537,7 @@ export default defineRoom('jp-night-train', {
       const treeColVar = varying(mix(vec3(0.0004, 0.0006, 0.0012), fogCol, treeFogAmt));
 
       // Fade cleanly across the outer 28% of controllable `treeRange` and guard mipmap cell borders
-      const endFadeVar = varying(smoothstep(treeRange, treeRange.mul(0.72), sLocal.abs()));
+      const endFadeVar = varying(float(1).sub(smoothstep(treeRange.mul(0.72), treeRange, sLocal.abs())));
       const cellU = isFlipped.select(float(1).sub(uv().x), uv().x);
       const cellV = float(1).sub(uv().y);
       const atlasUv = vec2(
@@ -530,8 +545,8 @@ export default defineRoom('jp-night-train', {
         treeTile.y.add(clamp(cellV, 0.004, 0.996)).div(ATLAS_ROWS),
       );
       const alpha = texture(treeAtlasTex, atlasUv).a;
-      const edgeGuard = smoothstep(0.998, 0.985, uv().y)
-        .mul(smoothstep(0.998, 0.986, uv().x))
+      const edgeGuard = float(1).sub(smoothstep(0.985, 0.998, uv().y))
+        .mul(float(1).sub(smoothstep(0.986, 0.998, uv().x)))
         .mul(smoothstep(0.002, 0.014, uv().x));
       mat.colorNode = treeColVar;
       mat.opacityNode = alpha.mul(edgeGuard).mul(endFadeVar);
@@ -545,19 +560,45 @@ export default defineRoom('jp-night-train', {
       mesh.instanceMatrix.needsUpdate = true;
 
       const updateLayerCards = (density: number) => {
-        mesh.count = fillLayerCardBuffers(layer, density, posArr, sizeArr, tileArr);
+        const count = fillLayerCardBuffers(layer, density, posArr, sizeArr, tileArr);
+        mesh.count = count;
         posAttr.needsUpdate = true;
         sizeAttr.needsUpdate = true;
         tileAttr.needsUpdate = true;
+        return count;
       };
-      updateLayerCards(bakedDensity);
       layerCardUpdaters.push(updateLayerCards);
       ctx.scene.add(mesh);
     }
 
-    rebuildTreeCards = (density: number) => {
-      for (const update of layerCardUpdaters) update(density);
+    const groundShadows = own(createGroundTreeShadows({
+      layers: shadowLayerInputs,
+      treeAtlasTex,
+      groundMoon,
+      terrainOpt,
+      warmCol,
+      travelGround,
+      travelTiles,
+      trackCurve,
+      ribbonLayerX,
+      treeRange,
+    }));
+    ctx.scene.add(groundShadows.group);
+    const syncAllTreeLayers = (density: number) => {
+      for (let i = 0; i < layerCardUpdaters.length; i++) {
+        groundShadows.setLayerCount(FOREST_LAYERS[i].id, layerCardUpdaters[i](density));
+      }
     };
+    syncAllTreeLayers(bakedDensity);
+    (ground.material as THREE.MeshBasicNodeMaterial).colorNode = vec4(
+      call(groundFn)({
+        p: positionWorld, cam: cameraPosition, moon: groundMoon, travel: travelGround,
+        trackCurve, terrainOpt, warmCol, treeVis: float(1),
+      }),
+      1,
+    );
+
+    rebuildTreeCards = syncAllTreeLayers;
 
     // ---- three.js lights for the players: warm cabin pendant + dappled passing moonlight through the windows
     const fill = own(new THREE.HemisphereLight('#6f5842', '#17131a', 0.65));
@@ -589,6 +630,7 @@ export default defineRoom('jp-night-train', {
       const anchorZ = motion.anchorU * CAR_PITCH;
       skyHeading.value = motion.heading;
       trackCurve.value.set(motion.curvature, anchorZ);
+      hamlets.update(travel, motion.curvature, anchorZ, ctrl);
 
       // Exact moon direction in room coordinates (matches the live moon elevation in sky.ts)
       const moonRoom = moonDirInRoom(motion.heading, currentMoonSky);

@@ -598,7 +598,7 @@ export const volumeFn = wgslFn(VOLUME, [helpers]);
  * terrain light (terrainOpt.x), unified horizon mist (terrainOpt.y), and warm carriage window spill (terrainOpt.z).
  */
 const GROUND = /* wgsl */ `
-fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f, trackCurve: vec2f, layerX: vec2f, terrainOpt: vec4f, warmCol: vec3f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
+fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, trackCurve: vec2f, terrainOpt: vec4f, warmCol: vec3f, treeVis: f32) -> vec3f {
   // Transform world (p.x, p.z) into curved-track (lat, arcZ) without float32 cancellation near curvature = 0.
   let k = trackCurve.x;
   let anchorZ = trackCurve.y;
@@ -627,7 +627,7 @@ fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f
   var gloss = 22.0;
   if (ax < 3.4) {
     // ballast embankment, streaked by the train's speed
-    let verge = smoothstep(3.4, 2.5, ax);
+    let verge = 1.0 - smoothstep(2.5, 3.4, ax);
     let ballast = vec3f(0.036, 0.035, 0.033) * (0.55 + 0.85 * nt_noise3(c * vec3f(9.0, 0.6, 0.6)));
     alb = mix(alb, ballast, verge);
     if (ax < 1.7) {
@@ -643,11 +643,6 @@ fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f
   var col = alb * vec3f(0.105, 0.155, 0.255) * (0.08 + 0.92 * terrainLight);
   let md = moon.xyz;
   if (md.y > 0.02 && terrainLight > 0.001) {
-    var treeVis = 1.0;
-    if (dist < 180.0) {
-      // Evaluate forest shadow in curved-track coordinates so shadows hug the curving embankment
-      treeVis = nt_forestTransmittance(vec3f(lat, p.y, arcZ), md, travelLayers, layerX, forestTex, forestSmp);
-    }
     let moonGroundIrr = (0.72 + 0.42 * moon.w) * terrainLight * treeVis;
     col += nt_one(n, v, md, NT_MOON * moonGroundIrr, alb, spec, gloss);
   }
@@ -656,7 +651,7 @@ fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f
     let cz = nt_car(arcZ);
     if (abs(cz.x) < NT_CAR_HALF) {
       let b = nt_bay(cz.x);
-      let bayPool = smoothstep(NT_WIN_W * 0.72, NT_WIN_W * 0.15, abs(b.x));
+      let bayPool = 1.0 - smoothstep(NT_WIN_W * 0.15, NT_WIN_W * 0.72, abs(b.x));
       let latFall = exp(-(ax - 1.55) * 0.34) * smoothstep(1.55, 2.25, ax);
       col += alb * warmCol * (0.55 + 0.65 * bayPool) * latFall * windowSpill * 2.4;
     }
@@ -669,7 +664,19 @@ fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, travelLayers: vec4f
   return mix(col, horizonEnd, smoothstep(220.0, 355.0, dist));
 }
 `;
+const groundHelper = wgsl(GROUND);
 export const groundFn = wgslFn(GROUND, [helpers]);
+
+/**
+ * Exact shadowed ground color matching `nt_ground(..., treeVis = 0)` so direct mip-blurred tree shadow cutouts blend
+ * seamlessly over textured grass, gravel ballast, sleepers, rails, and warm carriage window spill with zero extra passes.
+ */
+const GROUND_SHADOW = /* wgsl */ `
+fn nt_groundShadow(p: vec3f, cam: vec3f, travel: f32, trackCurve: vec2f, terrainOpt: vec4f, warmCol: vec3f) -> vec3f {
+  return nt_ground(p, cam, vec4f(0.0), travel, trackCurve, terrainOpt, warmCol, 0.0);
+}
+`;
+export const groundShadowFn = wgslFn(GROUND_SHADOW, [helpers, groundHelper]);
 
 /** the sky: a deep moonlit indigo night, stars, a luminous full moon at live `moonSky`, and dark valley ridges */
 const SKY = /* wgsl */ `
@@ -722,7 +729,7 @@ fn nt_haloFlicker(key: vec3f, misc: vec4f) -> f32 {
 export const haloFlickerFn = wgslFn(HALO_FLICKER, [helpers]);
 
 /** the WGSL as written (for checking it outside a browser) */
-export const WGSL = { HELPERS, SURFACE, VOLUME, GROUND, SKY, SHADE_EMIT, HALO_FLICKER };
+export const WGSL = { HELPERS, SURFACE, VOLUME, GROUND, GROUND_SHADOW, SKY, SHADE_EMIT, HALO_FLICKER };
 
 /** wgslFn's calls take one object of inputs; this keeps the call sites readable */
 export type NodeCall = (args: Record<string, unknown>) => ReturnType<typeof vec3>;

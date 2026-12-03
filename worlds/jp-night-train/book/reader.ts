@@ -5,7 +5,7 @@ import css from './reader.css?inline';
 
 export function openReader(
   book: TableBook, canvas: HTMLCanvasElement, pageAtPointer: (e: PointerEvent) => number, onClose: () => void,
-  settleIntoSeat: (onArrival: () => void) => void, examineFirst: boolean,
+  settleIntoSeat: (onArrival: () => void) => void, examineFirst: boolean, lookAround: (dx: number, dy: number) => void,
 ) {
   let phase: 'inspection' | 'seating' | 'reading' = 'inspection';
   const reader = document.createElement('section');
@@ -28,8 +28,9 @@ export function openReader(
     nav.append(el);
     return el;
   };
-  const look = hint('Mouse', 'Look');
-  hint('Right drag', 'Rotate book');
+  const look = hint('Drag outside', 'Look around');
+  const rotate = hint('Right drag', 'Rotate book');
+  const rotateKey = rotate.querySelector('kbd')!;
   const previous = hint('←', 'Previous page', () => step(-1)) as HTMLButtonElement;
   const next = hint('→', 'Next page', () => step(1)) as HTMLButtonElement;
   const progress = document.createElement('output');
@@ -41,13 +42,13 @@ export function openReader(
   function startReading() {
     if (phase !== 'inspection') return;
     phase = 'seating';
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
     clearDrag();
     refresh();
     settleIntoSeat(() => {
       if (events.signal.aborted) return;
       phase = 'reading';
-      book.open();
-      refresh();
+      void book.open().then(refresh);
     });
   }
   function togglePrint() {
@@ -56,7 +57,12 @@ export function openReader(
     refresh();
   }
   function refresh() {
+    if (events.signal.aborted) return;
     const inspecting = phase !== 'reading';
+    const largePrint = !article.hidden;
+    look.hidden = inspecting || largePrint;
+    rotate.hidden = phase === 'seating' || largePrint;
+    rotateKey.textContent = inspecting ? 'Drag' : 'Right drag';
     for (const el of [previous, next, progress, enlarge, putBack]) el.hidden = inspecting;
     read.hidden = phase !== 'inspection';
     cancel.hidden = !inspecting;
@@ -84,20 +90,34 @@ export function openReader(
         }
       } else if (page.kind === 'plate') {
         const figure = document.createElement('figure');
-        const img = document.createElement('img');
-        img.src = page.url;
-        img.alt = page.caption;
+        const img = book.plateImage(page.url);
+        if (img) {
+          img.alt = page.caption;
+          figure.append(img);
+        }
         const caption = document.createElement('figcaption');
         caption.textContent = page.caption;
-        figure.append(img, caption);
+        figure.append(caption);
         article.append(figure);
       }
     }
     article.scrollTop = 0;
   }
   function step(dir: number) {
-    book.turn(book.spread + dir);
-    refresh();
+    const next = book.spread + dir;
+    if (book.canTurn && next >= 1 && next <= book.lastSpread) void book.turn(next).then(refresh);
+  }
+  let heldArrow = '', flipFrame = 0;
+  function stopFlipping() {
+    heldArrow = '';
+    cancelAnimationFrame(flipFrame);
+  }
+  function flipWhileHeld() {
+    step(heldArrow === 'ArrowLeft' ? -1 : 1);
+    flipFrame = requestAnimationFrame(flipWhileHeld);
+  }
+  function keyUp(e: KeyboardEvent) {
+    if (e.code === heldArrow) stopFlipping();
   }
   function key(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -111,9 +131,11 @@ export function openReader(
         else if (e.code === 'Escape') close();
         return;
       }
-      if (e.code === 'ArrowLeft') step(-1);
-      else if (e.code === 'ArrowRight') step(1);
-      else if (e.code === 'KeyL') togglePrint();
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        stopFlipping();
+        heldArrow = e.code;
+        flipWhileHeld();
+      } else if (e.code === 'KeyL') togglePrint();
       else if (e.code === 'Escape' && document.pointerLockElement === canvas) document.exitPointerLock();
       else close();
     } else if (e.code !== 'Tab' && e.code !== 'Enter' && e.code !== 'Space') {
@@ -121,17 +143,18 @@ export function openReader(
     }
   }
 
-  let drag: { id: number; side: number; x: number; y: number; distance: number } | undefined;
+  let drag: { id: number; outside: boolean; largePrint: boolean; side: number; x: number; y: number; distance: number } | undefined;
   function down(e: PointerEvent) {
-    if (drag || !article.hidden || (e.button !== 0 && e.button !== 2)) return;
-    if (phase === 'seating') return;
-    const side = phase === 'inspection' ? 0 : pageAtPointer(e);
-    // Click a page to turn it. Drag the page or use the
-    // secondary button anywhere to inspect it without turning the head.
-    if (phase === 'reading' && e.button === 0 && !side) return;
+    if (drag || (e.button !== 0 && e.button !== 2)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    drag = { id: e.pointerId, side: e.button === 0 ? side : 0, x: e.clientX, y: e.clientY, distance: 0 };
+    if (phase === 'seating') return;
+    const largePrint = !article.hidden;
+    const side = phase === 'reading' && !largePrint ? pageAtPointer(e) : 0;
+    // Click a page to turn it. Drag the page or use the
+    // secondary button anywhere to inspect it without turning the head.
+    const outside = phase === 'reading' && e.button === 0 && !side;
+    drag = { id: e.pointerId, outside, largePrint, side: e.button === 0 ? side : 0, x: e.clientX, y: e.clientY, distance: 0 };
     if (document.pointerLockElement !== canvas && canvas.isConnected && e.isTrusted) {
       canvas.setPointerCapture(e.pointerId);
     }
@@ -145,7 +168,9 @@ export function openReader(
     drag.x = e.clientX;
     drag.y = e.clientY;
     drag.distance += Math.hypot(dx, dy);
-    book.rotate(dx / Math.max(1, canvas.clientWidth), dy / Math.max(1, canvas.clientHeight));
+    if (drag.largePrint) return;
+    if (drag.outside) lookAround(dx, dy);
+    else book.rotate(dx / Math.max(1, canvas.clientWidth), dy / Math.max(1, canvas.clientHeight));
   }
   function clearDrag() {
     if (drag && canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
@@ -153,15 +178,20 @@ export function openReader(
   }
   function up(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return;
-    const { side, distance } = drag;
+    const { side, largePrint, distance, x, y } = drag;
     clearDrag();
     e.stopImmediatePropagation();
-    if (side && distance <= 6) step(side);
+    if (distance + Math.hypot(e.clientX - x, e.clientY - y) > 6) return;
+    if (largePrint) {
+      if (!article.hidden) togglePrint();
+    } else if (side) {
+      step(side);
+    }
   }
   function context(e: Event) { e.preventDefault(); }
-  function pointerLockChanged() {
+  function blur() {
     clearDrag();
-    look.querySelector('kbd')!.textContent = document.pointerLockElement === canvas ? 'Mouse' : 'Drag scene';
+    stopFlipping();
   }
   const events = new AbortController();
   const capture = { capture: true, signal: events.signal };
@@ -171,11 +201,14 @@ export function openReader(
   window.addEventListener('pointerup', up, capture);
   window.addEventListener('pointercancel', clearDrag, capture);
   canvas.addEventListener('lostpointercapture', clearDrag, capture);
-  document.addEventListener('pointerlockchange', pointerLockChanged, capture);
-  window.addEventListener('blur', clearDrag, capture);
+  document.addEventListener('pointerlockchange', clearDrag, capture);
+  window.addEventListener('blur', blur, capture);
+  window.addEventListener('keyup', keyUp, capture);
   window.addEventListener('keydown', key, capture);
   function close() {
+    if (events.signal.aborted) return;
     events.abort();
+    stopFlipping();
     clearDrag();
     reader.remove();
     if (examineFirst || phase === 'reading') book.close();
@@ -184,7 +217,6 @@ export function openReader(
   document.body.append(reader);
   if (examineFirst) book.examine();
   else startReading();
-  pointerLockChanged();
   refresh();
   return close;
 }

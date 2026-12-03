@@ -238,43 +238,6 @@ export function loadTreeAtlas(): Promise<HTMLImageElement | null> {
   return atlasPromise;
 }
 
-function drawEmbankmentBrushCanvas(ctx: CanvasRenderingContext2D, w: number, h: number, layer: ForestLayerSpec): void {
-  const rng = makeRng(7001 + layer.id * 419);
-  ctx.fillStyle = '#fff';
-  ctx.strokeStyle = '#fff';
-  // Subtle low ground silhouette skirt + wild grass/fern tufts
-  const baseH = layer.id === 0 ? 7 : layer.id === 1 ? 10 : 16;
-  ctx.beginPath();
-  ctx.moveTo(0, h);
-  for (let x = 0; x <= w; x += 24) {
-    const ang = (x / w) * Math.PI * 2;
-    const undul = baseH + Math.sin(ang * 5 + layer.id) * 3.5 + Math.cos(ang * 13 - layer.id * 2) * 2.5;
-    ctx.lineTo(x, h - undul);
-  }
-  ctx.lineTo(w, h);
-  ctx.closePath();
-  ctx.fill();
-
-  const tufts = layer.id === 0 ? 150 : 80;
-  for (let i = 0; i < tufts; i++) {
-    const tx = rng() * w;
-    const th = (layer.id === 0 ? 7 : 10) + rng() * (layer.id === 0 ? 14 : 18);
-    const blades = 4 + Math.floor(rng() * 5);
-    for (const shift of [-w, 0, w]) {
-      const bx = tx + shift;
-      if (bx < -36 || bx > w + 36) continue;
-      for (let b = 0; b < blades; b++) {
-        const spread = (b - (blades - 1) * 0.5) * 0.45 + (rng() - 0.5) * 0.22;
-        ctx.lineWidth = 1.4 + rng() * 1.4;
-        ctx.beginPath();
-        ctx.moveTo(bx, h - 2);
-        ctx.quadraticCurveTo(bx + spread * th * 0.7, h - th * 0.6, bx + spread * th * 1.5, h - th);
-        ctx.stroke();
-      }
-    }
-  }
-}
-
 let sharedScratchCanvas: HTMLCanvasElement | null = null;
 
 /** Distant 360° mountain-ridge treeline layout stamped into channel A (3) of `forestTex` at exact 1:1 sky aspect. */
@@ -326,7 +289,6 @@ function renderTreesToChannel(
   out: Uint8Array,
   channel: 0 | 1 | 2 | 3,
   atlasImg: HTMLImageElement | null = loadedAtlasImage,
-  brushLayer?: ForestLayerSpec,
 ): void {
   const W = FOREST_TEX_W;
   const H = FOREST_TEX_H;
@@ -342,7 +304,6 @@ function renderTreesToChannel(
       ctx.clearRect(0, 0, W, H);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      if (brushLayer) drawEmbankmentBrushCanvas(ctx, W, H, brushLayer);
 
       const sx = W / period;
       const sy = (H - 4) / layerH;
@@ -354,13 +315,14 @@ function renderTreesToChannel(
         const destW = (tr.width * sx) / sp.drawW;
         const srcX = sp.col * ATLAS_CELL;
         const srcY = sp.row * ATLAS_CELL;
-        const margin = destW * 0.6 + 24;
+        const margin = destW * Math.max(sp.trunkU, 1 - sp.trunkU) + 24;
         const shifts = cx < margin ? [0, W] : cx > W - margin ? [0, -W] : [0];
         for (const sh of shifts) {
           ctx.save();
           ctx.translate(cx + sh, H - 1);
           if (tr.flipX) ctx.scale(-1, 1);
-          ctx.drawImage(atlasImg, srcX, srcY, ATLAS_CELL, ATLAS_CELL, -destW * 0.5, -destH, destW, destH);
+          // Pivot directly on the measured trunk pixel (`sp.trunkU`) to match the instanced tree cards
+          ctx.drawImage(atlasImg, srcX, srcY, ATLAS_CELL, ATLAS_CELL, -destW * sp.trunkU, -destH, destW, destH);
           ctx.restore();
         }
       }
@@ -380,46 +342,63 @@ function renderTreesToChannel(
 
   // Headless / Vitest fallback: pure-JS rasterization of the same copse placements + lacy leaf dapple
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-  const floorH = brushLayer ? 0.45 : 0;
-  for (let y = 0; y < H; y++) {
-    const hy = ((y + 0.5) / H) * layerH;
-    const row = y * W * 4;
-    for (let x = 0; x < W; x++) {
-      const s = ((x + 0.5) / W) * period;
-      let occ = hy < floorH ? 1 : 0;
-      if (occ < 1) {
-        for (let i = 0; i < trees.length; i++) {
-          const tr = trees[i];
-          if (hy > tr.height) continue;
-          let dz = s - tr.u * period;
-          if (dz > period * 0.5) dz -= period;
-          if (dz < -period * 0.5) dz += period;
-          const adz = Math.abs(dz);
-          if (adz > tr.width * 0.65) continue;
-          if (hy < tr.height * 0.34 && adz < tr.width * 0.05) {
-            occ = 1;
-            break;
+  for (let i = channel; i < out.length; i += 4) out[i] = 0;
+  for (let i = 0; i < trees.length; i++) {
+    const tr = trees[i];
+    const kind = TREE_SPRITES[tr.spriteIdx].kind;
+    const maxY = Math.min(H - 1, Math.floor((tr.height / layerH) * H));
+    const halfSpanPx = Math.ceil(((tr.width * 0.65) / period) * W);
+    const centerPx = Math.round(tr.u * W);
+    const xStart = centerPx - halfSpanPx;
+    const xEnd = centerPx + halfSpanPx;
+    const trunkH = tr.height * 0.34;
+    const trunkR = tr.width * 0.05;
+    const invHalfW = 2 / tr.width;
+    const ry = tr.height * 0.39;
+    const cy = tr.height - ry;
+
+    for (let y = 0; y <= maxY; y++) {
+      const hy = ((y + 0.5) / H) * layerH;
+      if (hy > tr.height) continue;
+      const row = y * W * 4;
+      const isSpruce = kind === 'spruce';
+      const spruceR = isSpruce
+        ? (() => {
+          const u = clamp((hy - tr.height * 0.10) / Math.max(0.5, tr.height * 0.90), 0, 1);
+          return tr.width * 0.5 * (1 - 0.88 * u) * (0.76 + 0.24 * Math.sin(u * 38 + tr.seed * 6.28));
+        })()
+        : 0;
+
+      for (let rx = xStart; rx <= xEnd; rx++) {
+        const x = ((rx % W) + W) % W;
+        const s = ((x + 0.5) / W) * period;
+        let dz = s - tr.u * period;
+        if (dz > period * 0.5) dz -= period;
+        if (dz < -period * 0.5) dz += period;
+        const adz = Math.abs(dz);
+        if (adz > tr.width * 0.65) continue;
+
+        let occ = 0;
+        if (hy < trunkH && adz < trunkR) {
+          occ = 1;
+        } else if (isSpruce) {
+          if (hy >= tr.height * 0.10 && adz < spruceR) {
+            const tipGap = adz > spruceR * 0.65 && Math.sin(s * 5.2 + hy * 6.1 + tr.seed * 11) > 0.35;
+            if (!tipGap) occ = 0.95;
           }
-          const kind = TREE_SPRITES[tr.spriteIdx].kind;
-          if (kind === 'spruce') {
-            const u = clamp((hy - tr.height * 0.10) / Math.max(0.5, tr.height * 0.90), 0, 1);
-            const r = tr.width * 0.5 * (1 - 0.88 * u) * (0.76 + 0.24 * Math.sin(u * 38 + tr.seed * 6.28));
-            if (hy >= tr.height * 0.10 && adz < r) {
-              const tipGap = adz > r * 0.65 && Math.sin(s * 5.2 + hy * 6.1 + tr.seed * 11) > 0.35;
-              if (!tipGap) occ = Math.max(occ, 0.95);
-            }
-          } else if (hy >= tr.height * 0.22) {
-            const ry = tr.height * 0.39;
-            const cy = tr.height - ry;
-            const d = Math.hypot(dz / (tr.width * 0.5), (hy - cy) / ry);
-            if (d < 1.0) {
-              const leafHole = Math.sin(s * 6.4 + hy * 5.7 + tr.seed * 13) * Math.cos(s * 4.3 - hy * 7.1);
-              if (leafHole < 0.22) occ = Math.max(occ, d < 0.72 ? 0.92 : 0.75);
-            }
+        } else if (hy >= tr.height * 0.22) {
+          const d = Math.hypot(dz * invHalfW, (hy - cy) / ry);
+          if (d < 1.0) {
+            const leafHole = Math.sin(s * 6.4 + hy * 5.7 + tr.seed * 13) * Math.cos(s * 4.3 - hy * 7.1);
+            if (leafHole < 0.22) occ = d < 0.72 ? 0.92 : 0.75;
           }
         }
+        if (occ > 0) {
+          const byte = Math.round(occ * 255);
+          const idx = row + x * 4 + channel;
+          if (byte > out[idx]) out[idx] = byte;
+        }
       }
-      out[row + x * 4 + channel] = Math.round(clamp(occ, 0, 1) * 255);
     }
   }
 }
@@ -431,7 +410,7 @@ function renderLayerToChannel(
   density = 1,
   atlasImg: HTMLImageElement | null = loadedAtlasImage,
 ): void {
-  renderTreesToChannel(generateLayerTrees(layer, density), layer.period, layer.h, out, channel, atlasImg, layer);
+  renderTreesToChannel(generateLayerTrees(layer, density), layer.period, layer.h, out, channel, atlasImg);
 }
 
 let cachedSilhouettePixels: Uint8Array | null = null;
