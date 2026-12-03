@@ -12,6 +12,7 @@ Notable changes and design decisions in **Portalverse**, newest first. Each sect
 
 ### Fixed
 
+- The walking export camera follows the Palace Lagoon spiral at the selected eye height. Its smooth deck path supplies elevation directly so the camera keeps pace with the climb at high walking speeds.
 - Diagonal portal crossings check the opening at the plane intersection. The mobile joystick measures movement from touch-down, including near a screen edge, and tests cover release, cancellation, and lost pointer capture.
 - Tiny nested portals can use a cached snapshot and ease back to live rendering. Looking away and back preserves the blend. Hidden organic gates advance their shape clock and defer rebuilding their mesh until needed.
 - The train book’s spine meets both open covers, its cut page edges are visible from the side, and the illustrations fall between complete paragraphs. Nearby plates preload as the reader progresses. AVIF reduces the eight plates from 8.41 to 6.05 MiB. Seated prompts distinguish reading from standing, and stray taps preserve the reader’s place.

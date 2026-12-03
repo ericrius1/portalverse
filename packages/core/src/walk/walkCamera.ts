@@ -46,9 +46,12 @@ export class WalkCameraDriver implements CameraDriver {
       p.x += t * exitPortalPosition[0];
       p.z += t * (exitPortalPosition[2] - segment.points[segment.points.length - 1].z);
     }
-    const floor = roomId === 'eric-palace-lagoon' ? p.y : sampleSurfaceHeight(p.x, p.z);
+    const onPalaceDeck = roomId === 'eric-palace-lagoon';
+    const floor = onPalaceDeck ? p.y : sampleSurfaceHeight(p.x, p.z);
     const y = Number.isFinite(floor) ? floor : p.y;
-    const damping = settings.surfaceSmoothing * .25;
+    // The authored deck height is already smooth. Filtering it delays the climb
+    // while horizontal motion continues, putting the camera below the planks.
+    const damping = onPalaceDeck ? 0 : settings.surfaceSmoothing * .25;
     if (this.eyeSurface === undefined || !damping) this.eyeSurface = y;
     else this.eyeSurface += (y - this.eyeSurface) * -Math.expm1(-dt / damping);
     // Sample recent headings in distance space so initialization, seeks and the

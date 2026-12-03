@@ -3,7 +3,7 @@ import { PerspectiveCamera, Vector3, type WebGPURenderer } from 'three/webgpu';
 import { pathCenter, pathWidth } from '../../../../../worlds/jp-jungle-path/path';
 import { pathX, PATH_HALF_WIDTH } from '../../../../../worlds/jp-abyss/path';
 import { ENTRANCE_POS } from '../../../../../worlds/eric-palace-lagoon/layout';
-import { PORTAL_THRESHOLD_FRAME } from '../../../../../worlds/eric-palace-lagoon/path/curve';
+import { pathSurface, PORTAL_THRESHOLD_FRAME } from '../../../../../worlds/eric-palace-lagoon/path/curve';
 import { routeGates } from '../../portal/roomLayout';
 import { RoomInstance } from '../../engine/RoomInstance';
 import type { PlayerView } from '../../types';
@@ -107,6 +107,27 @@ describe('walking circuits', () => {
         if (id === 'jp-abyss') expect(Math.abs(p.x - pathX(p.z))).toBeLessThan(PATH_HALF_WIDTH - .7);
       }
     }
+  });
+
+  it.each([
+    { fps: 24, surfaceSmoothing: .55, eyeHeight: 1.65 },
+    { fps: 60, surfaceSmoothing: 1, eyeHeight: 1.2 },
+  ] as const)('keeps the camera at eye height above the Palace spiral at $fps fps', options => {
+    const roomId = 'eric-palace-lagoon';
+    const settings = walkSettings({ ...options, preset: 'custom', rooms: ['jp-reef', roomId], speed: maxWalkSpeed });
+    const plan = buildWalkPlan(settings);
+    const driver = new WalkCameraDriver(plan, settings);
+    const dt = 1 / settings.fps;
+    let highestDeck = 0;
+    for (let frame = plan.crossings[0]; frame < plan.crossings[1]; frame++) {
+      const pose = driver.step({ roomId, elapsed: frame * dt, dt, sampleSurfaceHeight: () => 0 });
+      const deck = pathSurface(pose.x, pose.z, pose.y);
+      if (pose.y < .5) continue; // Start above the flat plaza, on the ascending deck.
+      highestDeck = Math.max(highestDeck, deck);
+      const eye = pose.y + 1.65 + pose.offset.vertical;
+      expect(Math.abs(eye - deck - settings.eyeHeight)).toBeLessThan(settings.bobble.verticalAmplitude + .02);
+    }
+    expect(highestDeck).toBeGreaterThan(25);
   });
 
   it('closes position, smoothed heading, eye height and bobble after stepping the entire milestone', () => {
