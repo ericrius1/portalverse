@@ -21,6 +21,7 @@ import {
   stoneNoisePixels,
 } from './textures';
 import { decimateGeometry } from './headGeometry';
+import { stoneDesignIndex, stoneSources } from './stoneDesigns';
 
 describe('jp-visage layout, terrain, and collider', () => {
   const plan = buildVisageSynthesisPlan();
@@ -50,11 +51,26 @@ describe('jp-visage layout, terrain, and collider', () => {
     expect(maxZ).toBeGreaterThan(ENTRANCE_Z + 320);
     expect(maxZ - minZ).toBeGreaterThanOrEqual(HEAD_PAIR_HALF_COUNT * 2 * HEAD_SPACING - 6);
 
-    // Varied weeping and asymmetric crack attributes across statues.
-    const distinctCrackAngles = new Set(plan.heads.map(h => Math.round(h.crackAngle * 10)));
-    expect(distinctCrackAngles.size).toBeGreaterThan(15);
     expect(plan.heads.some(h => h.weeping > 0.5)).toBe(true);
     expect(plan.heads.some(h => h.weeping < 0.2)).toBe(true);
+  });
+
+  it('keeps the four original designs at their source statues', () => {
+    const sources = stoneSources(plan.heads);
+    expect(sources.map(h => [h.index, h.side])).toEqual([[0, -1], [0, 1], [1, -1], [-1, 1]]);
+    expect(sources.map(stoneDesignIndex)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('shows four distinct designs in every four consecutive heads on either bank, through both gates', () => {
+    for (const side of [-1, 1]) {
+      const row = plan.heads.filter(h => h.side === side).sort((a, b) => a.z - b.z).map(stoneDesignIndex);
+      for (let i = 0; i <= row.length - 4; i++) {
+        expect(row.slice(i, i + 4).sort()).toEqual([0, 1, 2, 3]);
+      }
+    }
+    for (const west of plan.heads.filter(h => h.side === -1)) {
+      expect(stoneDesignIndex(west)).not.toBe(stoneDesignIndex({ index: west.index, side: 1 }));
+    }
   });
 
   it('keeps the central portal-to-portal path dead level at y = 0 and clear of obstacles', () => {

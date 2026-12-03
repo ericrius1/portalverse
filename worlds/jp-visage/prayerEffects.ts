@@ -61,13 +61,13 @@ export function mountPrayer(ctx: WorldContext, root: THREE.Group, irises: THREE.
 
   const target = new THREE.Vector3(), axis = new THREE.Vector3(), side = new THREE.Vector3();
   const normal = new THREE.Vector3(), basis = new THREE.Matrix4();
-  const clock = () => performance.now() / 1000;
+  let elapsed = 0;
   let prompt: HTMLButtonElement | undefined;
   function refresh() {
     const player = ctx.player;
     if (!player) return;
     const feet = player.position;
-    prayer.update(clock(), feet.x, feet.y, feet.z, player.grounded && player.inputEnabled);
+    prayer.update(elapsed, feet.x, feet.y, feet.z, player.grounded && player.inputEnabled);
     glow.value = prayer.glow;
     ringGlow.value = prayer.ringGlow;
     light.value = prayer.light;
@@ -91,7 +91,7 @@ export function mountPrayer(ctx: WorldContext, root: THREE.Group, irises: THREE.
       shaft.position.addVectors(origin, target).multiplyScalar(0.5);
     });
   }
-  ctx.onUpdate(refresh);
+  ctx.onUpdate((_dt, time) => { elapsed = time; refresh(); });
   ctx.onActivate(() => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -102,7 +102,7 @@ export function mountPrayer(ctx: WorldContext, root: THREE.Group, irises: THREE.
     prompt = button;
     const invoke = () => {
       refresh();
-      if (!prayer.invoke(clock())) return false;
+      if (!prayer.invoke(elapsed)) return false;
       button.hidden = true;
       ctx.player?.turnToFace(gazeTarget);
       return true;

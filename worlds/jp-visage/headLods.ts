@@ -1,23 +1,33 @@
 import * as THREE from 'three/webgpu';
 import { loadGLB, disposeObject } from '@portalverse/core/rooms/kit';
+import nearUrl from './assets/head-near.glb?url';
 import mediumUrl from './assets/head-medium.glb?url';
 import farUrl from './assets/head-far.glb?url';
 
-let cache: Promise<Array<{ skin: THREE.BufferGeometry; eyes: THREE.BufferGeometry }>> | undefined;
-/** Offline Blender reductions in the exact same frame as loadSplitHead. */
-export function loadHeadLods() {
-  cache ??= Promise.all([mediumUrl, farUrl].map(async url => {
-    const gltf = await loadGLB(url);
+async function loadLevel(url: string) {
+  const gltf = await loadGLB(url);
+  try {
     gltf.scene.updateMatrixWorld(true);
-    const parts: Record<string, THREE.BufferGeometry> = {};
-    gltf.scene.traverse(o => {
-      if (o instanceof THREE.Mesh) {
-        parts[o.name] = o.geometry.clone().applyMatrix4(o.matrixWorld);
-      }
-    });
+    const skin = gltf.scene.getObjectByName('skin') as THREE.Mesh;
+    const eyes = gltf.scene.getObjectByName('eyes') as THREE.Mesh;
+    if (!skin?.geometry.hasAttribute('uv') || !eyes?.isMesh) throw new Error('Invalid baked Visage head');
+    return {
+      skin: skin.geometry.clone().applyMatrix4(skin.matrixWorld),
+      eyes: eyes.geometry.clone().applyMatrix4(eyes.matrixWorld),
+      leftEyeCenter: new THREE.Vector3().fromArray(skin.userData.leftEyeCenter),
+      rightEyeCenter: new THREE.Vector3().fromArray(skin.userData.rightEyeCenter),
+      eyeRadius: Number(skin.userData.eyeRadius),
+    };
+  } finally {
     disposeObject(gltf.scene);
-    if (!parts.skin || !parts.eyes) throw new Error('Missing Visages LOD skin or eyes');
-    return { skin: parts.skin, eyes: parts.eyes };
-  })).catch(error => { cache = undefined; throw error; });
+  }
+}
+
+let cache: Promise<Awaited<ReturnType<typeof loadLevel>>[]> | undefined;
+export function loadHeadLods() {
+  cache ??= Promise.all([nearUrl, mediumUrl, farUrl].map(loadLevel)).catch(error => {
+    cache = undefined;
+    throw error;
+  });
   return cache;
 }
