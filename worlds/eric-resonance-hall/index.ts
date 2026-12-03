@@ -54,7 +54,7 @@ export default defineRoom('eric-resonance-hall', {
       return;
     }
 
-    const { hallRenderer } = await import('./renderer');
+    const [{ hallRenderer }, { createSoundWaves }] = await Promise.all([import('./renderer'), import('./soundWaves')]);
     const hall = hallRenderer(gpu);
     if (!hall.state || ctx.mode === 'active') hall.state = state;
     ctx.onDispose(() => {
@@ -171,6 +171,11 @@ export default defineRoom('eric-resonance-hall', {
       panel?.dispose();
       panel = null;
     });
+
+    const crests = createSoundWaves();
+    ctx.scene.add(crests.mesh);
+    ctx.onUpdate(() => crests.update(state, ctx.mode === 'active'));
+    ctx.onDispose(crests.dispose);
 
     await hall.ready.catch(error => console.warn('[resonance-hall] partly loaded', error));
     ctx.addGpuLayer(hall.layer);

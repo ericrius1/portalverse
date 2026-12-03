@@ -2,11 +2,11 @@
  * The Resonance Hall drawn with weft, on the device Portalverse shares (one renderer per device, shared by every mount
  * of the room: the room you're in and its portal previews). Each view the engine asks for runs:
  *
- *   once a frame   the pianist posed (cast) and her bones sent up, the keys' presses, the waves in flight, and the
+ *   once a frame   the pianist posed (cast) and her bones sent up, the keys' presses, and the
  *                  fire's shadow map drawn again (she moves): a perspective view from the fire out through the opening
  *   scene          the hall (hallMesh.ts / hall.wgsl), the keys, the pianist; the glass pipes; the flames and embers
  *   bloom          the bright parts at half size into a mip chain
- *   post           shimmer, the air's glow and the moon's shafts, the sound's wavefronts and paths, bloom: into the
+ *   post           shimmer, the air's glow and the moon's shafts, the acoustic paths, bloom: into the
  *                  layer's colour, which the engine tone-maps and composites with depth under its own scene
  */
 import { Camera, MipChain, Ref, type Kit, type RunEntry, type StorageBuffer, type Texture, type UniformBuffer } from '@ericrius1/weft';
@@ -21,14 +21,13 @@ import postShader from './shaders/post.wgsl';
 import bloomShader from './shaders/bloom.wgsl';
 import { PianistBody } from './pianist';
 import { buildHall } from './hallMesh';
-import { CEILING_Y, FIRE, MOON_DIR, PIANO, PIANO_SOURCE, PIPES, PIPE_FOOT, PIPE_R, pipeLength, type V3 } from './layout';
-import { absorptionDbPerM, dcdT, midiHz, pipeHz, speedOfSound, wavefront } from './physics';
-import { MAX_WAVES, T_MAX, T_MIN, type HallState } from './state';
+import { FIRE, MOON_DIR, PIANO, PIANO_SOURCE, PIPES, PIPE_FOOT, PIPE_R, pipeLength, type V3 } from './layout';
+import { midiHz, pipeHz, speedOfSound } from './physics';
+import { T_MAX, T_MIN, type HallState } from './state';
 
 const SHADOW_SIZE = 2048;
 const ADD = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } } as const;
 const OVER = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } } as const;
-const WAVE_FLOATS = 12;
 const sat = (x: number) => Math.min(1, Math.max(0, x));
 
 class HallRenderer {
@@ -43,10 +42,6 @@ class HallRenderer {
   private readonly postPass: RunEntry;
   private readonly shadowPass: RunEntry;
   private readonly keysBuf: StorageBuffer;
-  private readonly wavesBuf: StorageBuffer;
-  private readonly waveData = new Float32Array(MAX_WAVES * WAVE_FLOATS);
-  private waveCount = 0;
-  private cVis = 5;
   private pianist: PianistBody | null = null;
   private bloomTex: Texture | null = null;
   private bloomChain: MipChain | null = null;
@@ -116,11 +111,10 @@ class HallRenderer {
     bloomPass.fullscreen(bloomShader, { label: 'hall.bloom.pre', bind: { G: this.G, sceneTex } as never });
 
     // ---- the post pass into the layer's colour
-    this.wavesBuf = kit.storage({ label: 'hall.waves', size: MAX_WAVES * WAVE_FLOATS * 4, usage: ['storage', 'copy-dst'] });
     const post = kit.pass({ label: 'hall.post', color: [{ target: this.layer.color, clear: false }], viewport: this.layer.viewport });
     post.fullscreen(postShader, {
       label: 'hall.post',
-      bind: { G: this.G, shadowMap: shadowTex, sceneTex, depthTex: this.layer.depth, bloomTex: new Ref(() => this.bloomTex), waves: this.wavesBuf } as never,
+      bind: { G: this.G, shadowMap: shadowTex, sceneTex, depthTex: this.layer.depth, bloomTex: new Ref(() => this.bloomTex) } as never,
     });
     this.scenePass = scene;
     this.bloomPass = bloomPass;
@@ -196,7 +190,7 @@ class HallRenderer {
     if (old) setTimeout(() => { oldChain?.dispose(); this.kit.release(old); }, 500);
   }
 
-  /** this frame's light, air and waves (all views share them) */
+  /** this frame's lighting and air (all views share them) */
   private frameWork(view: GpuLayerView, S: HallState | null): RunEntry[] {
     const work: RunEntry[] = [];
     const air = S?.air ?? { temperature: 20, humidity: 45 };
@@ -207,7 +201,6 @@ class HallRenderer {
     const fire = S?.fire ?? 0.9;
     const I = 5.5 * Math.pow(fire, 1.15) * (0.85 + 0.3 * flicker);
     const temp01 = sat((air.temperature - T_MIN) / (T_MAX - T_MIN));
-    const c = speedOfSound(air);
     this.G.set({
       fire: [FIRE[0], FIRE[1], FIRE[2], fire],
       fireColor: [1.0 * I, 0.43 * I, 0.13 * I, flicker],
@@ -220,47 +213,9 @@ class HallRenderer {
       dial: [temp01, temp01, 0, 0],
     } as never);
 
-    if (S) {
-      // the waves in flight: their fronts, risen by the warm vault's refraction, their crest spacing the true wavelength
-      const stratify = Math.max(0, air.temperature + 5) * 0.35; // °C warmer under the vault than at the floor
-      const g = (dcdT(air) * stratify) / CEILING_Y;
-      const cVis = c / S.slow;
-      const now = S.time;
-      const keep: typeof S.waves = [];
-      let n = 0;
-      const d = this.waveData;
-      d.fill(0);
-      for (let i = S.waves.length - 1; i >= 0 && n < MAX_WAVES; i--) {
-        const w = S.waves[i];
-        const age = now - w.t0;
-        if (age < 0) { keep.push(w); continue; }
-        const shown = cVis * age;
-        const tReal = shown / c;
-        const front = wavefront(tReal, c, g);
-        const lam = c / w.freq;
-        const fade = (1 - sat((now - w.release) / 0.8)) * sat(age / 0.05);
-        const absorb = (absorptionDbPerM(w.freq, air) * Math.LN10 / 20) * S.distance;
-        const amp = w.amp * fade;
-        if (front.radius > 90 || amp < 0.01 || amp * Math.exp(-absorb * front.radius) / (1 + 0.3 * front.radius) < 0.002) continue;
-        keep.push(w);
-        const o = n * WAVE_FLOATS;
-        d[o] = w.src[0]; d[o + 1] = w.src[1] + front.lift; d[o + 2] = w.src[2]; d[o + 3] = front.radius;
-        d[o + 4] = lam; d[o + 5] = w.amp; d[o + 6] = w.hue; d[o + 7] = absorb;
-        d[o + 8] = Math.min(0.16, Math.max(0.025, lam * 0.05)); d[o + 9] = fade;
-        n++;
-      }
-      keep.reverse();
-      S.waves.splice(0, S.waves.length, ...keep);
-      this.waveCount = n;
-      this.wavesBuf.write(d);
-      this.cVis = cVis;
-      this.G.set({
-        listener: S.listener ? [S.listener[0], S.listener[1], S.listener[2], S.paths ? 1 : 0] : [0, 0, 0, 0],
-      } as never);
-    } else {
-      this.waveCount = 0;
-      this.G.set({ listener: [0, 0, 0, 0] } as never);
-    }
+    const ear = S?.listener;
+    this.G.set({ listener: ear ? [...ear, S.paths ? 1 : 0] : [0, 0, 0, 0],
+      waves: [0, speedOfSound(air) / (S?.slow ?? 70), 0, 0] } as never);
 
     // the pianist on the score's clock, her keys with her
     const P = this.pianist;
@@ -283,11 +238,10 @@ class HallRenderer {
     const work = firstView ? this.frameWork(view, S) : [];
     this.lastTime = view.time;
     const active = view.mode === 'active';
-    // (portal previews: the waves without their reflections, two crests, fewer shaft steps)
+    // Portal previews take fewer steps through the moonlight.
     this.G.set({
       vp: [x, y, w, h],
-      quality: [active ? 18 : 6, this.waveCount > 0 ? 1 : 0, 0, 0.55],
-      waves: [this.waveCount, this.cVis, active && (S?.reflections ?? false) ? 1 : 0, active ? 3 : 2],
+      quality: [active ? 18 : 6, 0, 0, 0.55],
     } as never);
     return [...work, this.scenePass, this.bloomPass, this.bloomChain!, this.postPass];
   }

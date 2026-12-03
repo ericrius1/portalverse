@@ -2,8 +2,26 @@ import { describe, expect, it } from 'vitest';
 import { DIAL, ENTRANCE_Z, HALL, PIANO, PIPES, floorHeight, hallCollider, mirror, PLANES, CEILING_Y } from './layout';
 import { SCORE, SCORE_NOTES, keysAt, pedalAt, BPM } from './score';
 import { fireFor, T_MAX, T_MIN } from './state';
+import { buildHall, MAT } from './hallMesh';
 
 describe('the hall', () => {
+  it('gives the triangles closing both ends of the vault a valid face and normal', async () => {
+    const { vertices, indices } = (await buildHall()).data({ separateCoplanar: false });
+    const floats = new Float32Array(vertices), words = new Uint32Array(vertices);
+    const ends = new Set<number>();
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 10, b = indices[i + 1] * 10, c = indices[i + 2] * 10;
+      const z = floats[a + 2];
+      if (words[a + 9] !== MAT.vault || Math.abs(z) !== HALL.halfL || floats[b + 2] !== z || floats[c + 2] !== z) continue;
+      const area = (floats[b] - floats[a]) * (floats[c + 1] - floats[a + 1]) -
+        (floats[c] - floats[a]) * (floats[b + 1] - floats[a + 1]);
+      expect(Math.abs(area)).toBeGreaterThan(0);
+      for (const vertex of [a, b, c]) expect(floats[vertex + 5]).toBe(Math.sign(area));
+      ends.add(z);
+    }
+    expect(ends).toEqual(new Set([-HALL.halfL, HALL.halfL]));
+  });
+
   it('leaves a level, unblocked walk from portal to portal along x = 0', () => {
     for (let z = ENTRANCE_Z; z > -ENTRANCE_Z; z -= 0.25) {
       const [x, nz] = hallCollider.move([0, 0, z], [0, 0, z - 0.25], 0.35, 1.8);

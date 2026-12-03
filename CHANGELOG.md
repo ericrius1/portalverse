@@ -2,6 +2,11 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Resonance Hall sound waves and vaulted ceiling (2026-12-03)
+
+- Sound waves use the scene depth at each crossing of a crest. A doorway between the near and far sides of a wave now shows the light from the near side over its preview. The hall keeps its original pitch colors, wavelength spacing, and wall reflections.
+- Both ends of the vault taper to triangular faces. Giving the corner triangles valid normals removes the black patch and its white bloom above the end wall.
+
 ## Portal crossings and previews, Night-train, Visage, and walking video export (2026-12-03)
 
 ### Added

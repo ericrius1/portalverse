@@ -206,10 +206,13 @@ export async function buildHall(pause: () => Promise<void> = async () => {}): Pr
     m.quad(s > 0 ? [W, 0, z] : [-W, 0, z], s > 0 ? [-W, 0, z] : [W, 0, z], s > 0 ? [-W, HALL.spring, z] : [W, HALL.spring, z], s > 0 ? [W, HALL.spring, z] : [-W, HALL.spring, z]);
     for (let i = 0; i < seg; i++) {
       const x0 = -W + (2 * W * i) / seg, x1 = -W + (2 * W * (i + 1)) / seg;
-      const p: V3[] = [[x0, HALL.spring, z], [x1, HALL.spring, z], [x1, vaultY(x1), z], [x0, vaultY(x0), z]];
+      // The vault meets the spring line at both ends. Those faces have three distinct corners.
+      const p: V3[] = [[x0, HALL.spring, z], [x1, HALL.spring, z]];
+      if (i < seg - 1) p.push([x1, vaultY(x1), z]);
+      if (i > 0) p.push([x0, vaultY(x0), z]);
       if (s < 0) p.reverse();
       m.mat = MAT.vault;
-      m.quad(p[0], p[1], p[2], p[3]);
+      m.polygon(p);
     }
   }
   // wainscot panels and the cornice along all four walls
