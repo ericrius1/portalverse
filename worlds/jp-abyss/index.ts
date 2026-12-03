@@ -267,7 +267,6 @@ export default defineRoom('jp-abyss', {
     let lastStone = -1;
     const strides = new WalkSteps();
     const pendingSteps: Array<{ stone: number; at: number }> = [];
-    const glowStart = performance.now();
     const glowClock = uniform(0);
     const { geometry: stoneTemplate, vertexOffsets } = layout.stones;
     const stepTimes = new THREE.BufferAttribute(
@@ -525,7 +524,7 @@ export default defineRoom('jp-abyss', {
 
     ctx.onActivate(() => { lastStone = -1; strides.reset(); return () => encounter?.reset(); });
     ctx.onUpdate((dt, elapsed) => {
-      glowClock.value = (performance.now() - glowStart) / 1000;
+      glowClock.value = elapsed;
       const feet = ctx.player?.position;
       // The controller sampled the walkway using the previous frame's clock.
       const walked = strides.update(feet, glowClock.value);

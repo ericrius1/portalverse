@@ -12,11 +12,14 @@
     "start:server": "tsx packages/server/src/index.ts",
     "check:rooms": "node scripts/check-rooms.mjs",
     "build": "npm run check:rooms && tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p remotion/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",
-    "submit": "node scripts/submit-world.mjs"
+    "submit": "node scripts/submit-world.mjs",
+    "export:walk": "tsx scripts/render-walk-video.ts",
+    "export:walk:gpu-check": "remotion gpu --gl=angle --chrome-mode=chrome-for-testing",
+    "test:walk-cli": "node --import tsx --test scripts/walk-plan.smoke.test.mjs"
   },
   "dependencies": {
     "@ericrius1/cast": "github:ericrius1/weft#dist/cast",
@@ -26,6 +29,9 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@remotion/bundler": "4.0.548",
+    "@remotion/cli": "4.0.548",
+    "@remotion/renderer": "4.0.548",
     "@types/node": "^22.10.0",
     "@types/react": "^18.3.32",
     "@types/react-dom": "^18.3.7",
@@ -36,6 +42,7 @@
     "leva": "^0.10.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "remotion": "4.0.548",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

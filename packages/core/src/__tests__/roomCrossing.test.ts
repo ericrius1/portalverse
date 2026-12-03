@@ -13,6 +13,7 @@ import {
   canOfferPortalPrompt,
   carryThroughPortal,
   crossingYawDelta,
+  detectCameraCrossing,
   detectFeetCrossing,
   resolveTransit,
   viewerSide,
@@ -73,7 +74,7 @@ function fakeRenderer(width = 2560, height = 1440) {
 /** A live window's state, read from the previews' private bookkeeping. */
 function windowFor(previews: PortalPreviews, aperture: THREE.Object3D) {
   const views = (previews as unknown as {
-    views: Map<THREE.Object3D, { slot: { bounds: THREE.Vector4; material: THREE.Material; liveBlend: { value: number } } }>;
+    views: Map<THREE.Object3D, { slot: { bounds: THREE.Vector4; material: THREE.Material; liveBlend: { value: number }; hasSnap: { value: number } } }>;
   }).views;
   return views.get(aperture)?.slot;
 }
@@ -88,6 +89,41 @@ const emptyRoom = (id: string): WorldModule => defineRoom(id, { mount: () => {} 
 const loadEmptyRoom = (id: string) => Promise.resolve(emptyRoom(id));
 
 describe('stepping through a portal', () => {
+  describe.each([
+    { subject: 'feet', detect: detectFeetCrossing, heightOffset: -1 },
+    { subject: 'camera', detect: detectCameraCrossing, heightOffset: 0 },
+  ])('$subject crossing', ({ detect, heightOffset }) => {
+    it('checks the diagonal at the gate plane in both directions across the rim', () => {
+      const exit = gate(firstRoomId, 'exit');
+      const point = (x: number, z: number) => exit.group.localToWorld(v(x, exit.portalCenterY! + heightOffset, z));
+      // The plane is one quarter of the way through each step, at x = 1 and 3 respectively.
+      expect(detect(exit, point(0, 0.1), point(4, -0.3))).toBe(1);
+      expect(detect(exit, point(4, 0.1), point(0, -0.3))).toBeNull();
+      // Same lateral motion, but now the plane is three quarters of the way through.
+      expect(detect(exit, point(0, 0.3), point(4, -0.1))).toBeNull();
+      expect(detect(exit, point(4, 0.3), point(0, -0.1))).toBe(1);
+      exit.dispose?.();
+    });
+
+    it('honors the circular fallback and requires a plane crossing on two-way gates', () => {
+      const portal = sidePortal();
+      const circular = { ...portal, containsOpeningPoint: undefined, openingRadius: 2 };
+      const point = (x: number, z: number) => portal.group.localToWorld(v(x, portal.portalCenterY! + heightOffset, z));
+      expect(detect(circular, point(0, 0.1), point(0, 0.3))).toBeNull();
+      expect(detect(circular, point(3, -0.1), point(0, 0.3))).toBeNull();
+      expect(detect(circular, point(0, -0.1), point(3, 0.3))).toBe(-1);
+      portal.dispose?.();
+    });
+  });
+
+  it('checks the minimum foot height where the feet cross the plane', () => {
+    const exit = gate(firstRoomId, 'exit');
+    const point = (y: number, z: number) => exit.group.localToWorld(v(0, y, z));
+    expect(detectFeetCrossing(exit, point(0, 0.1), point(-0.6, -0.3))).toBe(1);
+    expect(detectFeetCrossing(exit, point(-0.6, 0.1), point(0, -0.3))).toBeNull();
+    exit.dispose?.();
+  });
+
   it('starts a transit when the feet pass through the front of a route gate', () => {
     const exit = gate(firstRoomId, 'exit');
     expect(detectFeetCrossing(exit, v(0.4, 0, -36.0), v(0.4, 0, -36.5))).toBe(1);
@@ -304,19 +340,100 @@ describe('live portal windows', () => {
     const viewer = new THREE.PerspectiveCamera(62, width / height, 0.1, 450);
     viewer.coordinateSystem = THREE.WebGPUCoordinateSystem;
     const exit = active.portals.find(p => p.portal.id === 'exit')!;
-    const frame = (z: number) => {
+    const frame = (z: number, elapsed = 1, handles = active.portals) => {
       fake.renders.length = 0;
       viewer.position.set(0, 3, z);
       viewer.lookAt(0, 2.85, -ROUTE_LENGTH / 2);
       viewer.updateProjectionMatrix();
       viewer.updateMatrixWorld();
-      previews.render(active.portals, viewer, 1 / 60, 1);
+      previews.render(handles, viewer, 1 / 60, elapsed);
       const live = fake.renders.find(r => r.scene === nextRoom.scene);
       const bounds = portalPixels(exit.aperture, viewer, fake.size, new THREE.Vector4());
       return { live: live!, bounds };
     };
-    return { ...fake, previews, frame };
+    return { ...fake, previews, frame, active, nextRoom, exit, viewer };
   }
+
+  it('stays live without flashing a snapshot after looking away or backing out of fillsView', async () => {
+    const { previews, frame, active, exit, viewer } = await lookAtExit();
+    await previews.refreshSnapshots(active);
+    try {
+      frame(-20);
+      expect(windowFor(previews, exit.aperture)?.liveBlend.value).toBe(1);
+
+      // Turn away so the portal leaves the frustum, then look back.
+      viewer.position.set(0, 3, -20);
+      viewer.lookAt(0, 2.85, ROUTE_LENGTH / 2);
+      viewer.updateMatrixWorld();
+      previews.render(active.portals, viewer, 1 / 60, 2);
+      expect(windowFor(previews, exit.aperture)).toBeUndefined();
+
+      frame(-20, 3);
+      expect(windowFor(previews, exit.aperture)?.liveBlend.value).toBe(1);
+
+      // Step into fillsView (direct full-screen render), then back out.
+      viewer.position.set(0, exit.portalCenterY!, -ROUTE_LENGTH / 2 + 0.15);
+      viewer.lookAt(0, exit.portalCenterY!, -ROUTE_LENGTH / 2 - 5);
+      viewer.updateMatrixWorld();
+      expect(previews.fillsView(exit.aperture, viewer)).toBe(true);
+      expect(previews.render(active.portals, viewer, 1 / 60, 4)).toBe(true);
+      expect(windowFor(previews, exit.aperture)).toBeUndefined();
+
+      frame(-20, 5);
+      expect(windowFor(previews, exit.aperture)?.liveBlend.value).toBe(1);
+    } finally {
+      await previews.clear();
+    }
+  });
+
+  it('fades from snapshot when an in-frustum portal is evicted by maxLivePortals and returns', async () => {
+    const { previews, frame, active, exit } = await lookAtExit();
+    await previews.refreshSnapshots(active);
+    const closer = createArchwayPortal({ ...exit.portal, id: 'closer-gate', position: [0, 0, -ROUTE_LENGTH / 2 + 6] });
+    try {
+      previews.setPerformanceOptions({ maxLivePortals: 1 });
+      frame(-20, 1, [exit]);
+      expect(windowFor(previews, exit.aperture)?.liveBlend.value).toBe(1);
+
+      // A nearer portal takes the sole live slot while exit remains in view as a snapshot.
+      frame(-20, 2, [exit, closer]);
+      expect(windowFor(previews, exit.aperture)).toBeUndefined();
+
+      // Returning exit to live crossfades smoothly from its displayed snapshot.
+      frame(-20, 3, [exit]);
+      const restored = windowFor(previews, exit.aperture)!;
+      expect(restored.liveBlend.value).toBeGreaterThan(0);
+      expect(restored.liveBlend.value).toBeLessThan(1);
+    } finally {
+      closer.dispose?.();
+      await previews.clear();
+    }
+  });
+
+  it('defers the receiving mesh and catches it up for a second view of the same room', async () => {
+    const { previews, frame, nextRoom, exit, renderer } = await lookAtExit();
+    const receiving = nextRoom.portals.find(p => p.portal.id === exit.portal.targetSpawnId)!;
+    const other = nextRoom.portals.find(p => p.portal.id !== receiving.portal.id)!;
+    const version = (handle: PortalVisualHandle) =>
+      (handle.aperture.geometry.getAttribute('position') as THREE.BufferAttribute).version;
+    const initial = [version(receiving), version(other)];
+    const draws: number[][] = [];
+    vi.spyOn(renderer, 'render').mockImplementation(scene => {
+      if (scene === nextRoom.scene) draws.push([version(receiving), version(other)]);
+    });
+    const secondGate = createArchwayPortal({ ...exit.portal, id: 'second-view', targetSpawnId: other.portal.id });
+    try {
+      frame(-20, 2, [exit, secondGate]);
+      expect(draws).toHaveLength(2);
+      expect(draws[0][0]).toBe(initial[0]);
+      expect(draws[0][1]).toBeGreaterThan(initial[1]);
+      expect(draws[1][0]).toBeGreaterThan(initial[0]);
+      expect(draws[1][1]).toBe(draws[0][1]);
+    } finally {
+      secondGate.dispose?.();
+      await previews.clear();
+    }
+  });
 
   it('renders the opening at one texel per screen pixel', async () => {
     const { frame, previews } = await lookAtExit();
@@ -461,16 +578,17 @@ describe('the portal two rooms ahead', () => {
   const lantern = v(2.5, 2.85, -ROUTE_LENGTH / 2 + 20);
   const W = 1920, H = 1080;
 
-  async function lookingAtPrevRoom() {
+  async function lookingAtPrevRoom(withSnapshots = true) {
     const fake = fakeRenderer(W, H);
     const previews = new PortalPreviews(fake.renderer, loadEmptyRoom);
     const home = await RoomInstance.mount(emptyRoom(firstRoomId), fake.renderer);
     home.activate(() => {});
-    // With snapshots captured, any fallback to them at the crossing would show as a crossfade.
     for (const { id } of rooms) {
-      if (id !== firstRoomId) await previews.prepare(id);
+      if (id === firstRoomId) continue;
+      if (withSnapshots) await previews.prepare(id);
+      else previews.retain(id, await RoomInstance.mount(emptyRoom(id), fake.renderer));
     }
-    await previews.refreshSnapshots(home);
+    if (withSnapshots) await previews.refreshSnapshots(home);
     const prevId = home.portals.find(p => p.portal.id === 'entrance')!.portal.targetWorldId;
     const nearRoom = (await previews.prepare(prevId))!;
     const nearFar = nearRoom.portals.find(p => p.portal.id === 'entrance')!;
@@ -490,8 +608,79 @@ describe('the portal two rooms ahead', () => {
       previews.render(handles, viewer, 1 / 60, 1);
       return fake.renders;
     };
-    return { previews, home, prevId, nearRoom, farRoom, nearFar, viewer, place, frame };
+    return { previews, home, prevId, nearRoom, farRoom, nearFar, viewer, place, frame, renderer: fake.renderer };
   }
+
+  it('shows a snapshot for tiny nested gates and returns to live without toggling around the cutoff', async () => {
+    const { home, nearRoom, previews, nearFar, farRoom, place, frame, renderer } = await lookingAtPrevRoom();
+    const snapshot = nearFar.aperture.material;
+    const drawAt = (distance: number) => {
+      place(0, ROUTE_LENGTH / 2 - distance);
+      const draws = frame(home.portals);
+      expect(draws.some(r => r.scene === nearRoom.scene)).toBe(true);
+      return draws.filter(r => r.scene === farRoom.scene).length;
+    };
+    // Check the material at draw time, before unused live views are released.
+    let drawnMaterial: THREE.Material | undefined;
+    const render = renderer.render.bind(renderer);
+    vi.spyOn(renderer, 'render').mockImplementation((scene, camera) => {
+      if (scene === nearRoom.scene) drawnMaterial = nearFar.aperture.material;
+      render(scene, camera);
+    });
+    try {
+      expect(drawAt(72)).toBe(0); // 13 × 14 pixels at 1080p
+      expect(drawAt(45)).toBe(0); // 19 × 20, between the cutoffs
+      expect(drawnMaterial).toBe(snapshot);
+      frame([]); // The snapshot can leave the frustum before we see this opening again.
+      expect(drawAt(30)).toBe(1); // 29 × 30
+      const live = windowFor(previews, nearFar.aperture)!;
+      expect(drawnMaterial).toBe(live.material);
+      const weight = (n: number) => THREE.MathUtils.smoothstep(n / 33, 0, 1); // 0.55 s at 60 Hz
+      expect(live.liveBlend.value).toBeCloseTo(weight(1));
+      expect(drawAt(45)).toBe(1);
+      expect(live.liveBlend.value).toBeCloseTo(weight(2));
+      // A sudden retreat or reversal follows the same curve from its current value.
+      expect(drawAt(60)).toBe(1); // 15 × 15
+      expect(live.liveBlend.value).toBeCloseTo(weight(1));
+      expect(drawAt(30)).toBe(1);
+      expect(live.liveBlend.value).toBeCloseTo(weight(2));
+      previews.releaseViews(); // Promotion returns pooled render targets.
+      expect(drawAt(45)).toBe(1); // Inside the hysteresis band, stays live and keeps fading in.
+      expect(windowFor(previews, nearFar.aperture)!.liveBlend.value).toBeCloseTo(weight(3));
+      // Stepping back starts fading out; releasing views mid-fade-out must not reverse it in the band.
+      expect(drawAt(60)).toBe(1);
+      expect(windowFor(previews, nearFar.aperture)!.liveBlend.value).toBeCloseTo(weight(2));
+      previews.releaseViews();
+      expect(drawAt(45)).toBe(0);
+      expect(drawnMaterial).toBe(snapshot);
+      // Returning from off-screen to a tiny gate starts directly on the snapshot without drawing the far room.
+      expect(drawAt(30)).toBe(1);
+      frame([]);
+      expect(drawAt(72)).toBe(0);
+      expect(drawnMaterial).toBe(snapshot);
+      expect(windowFor(previews, nearFar.aperture)).toBeUndefined();
+      expect(drawAt(45)).toBe(0);
+    } finally {
+      await previews.clear();
+    }
+  });
+
+  it('does not double-step a nested gate blend when two visible portals enter the same room', async () => {
+    const { home, previews, nearFar, place, frame } = await lookingAtPrevRoom();
+    const entrance = home.portals.find(p => p.portal.id === 'entrance')!;
+    const duplicate = createArchwayPortal({ ...entrance.portal, id: 'duplicate-entrance', position: [0.5, 0, ROUTE_LENGTH / 2 - 4] });
+    const weight = (n: number) => THREE.MathUtils.smoothstep(n / 33, 0, 1);
+    try {
+      place(0, ROUTE_LENGTH / 2 - 72);
+      frame([entrance]); // Show snapshot so savedBlend = 0.
+      place(0, ROUTE_LENGTH / 2 - 30);
+      frame([entrance, duplicate]);
+      expect(windowFor(previews, nearFar.aperture)!.liveBlend.value).toBeCloseTo(weight(1));
+    } finally {
+      duplicate.dispose?.();
+      await previews.clear();
+    }
+  });
 
   it('draws the far portal live while you walk toward the near one', async () => {
     const { previews, home, farRoom, nearFar, place, frame } = await lookingAtPrevRoom();
@@ -503,6 +692,24 @@ describe('the portal two rooms ahead', () => {
     expect(farWindow.liveBlend.value).toBe(1);
     expect(nearFar.group.scale.x).toBe(1);
     previews.clear();
+  });
+
+  it('keeps even a tiny nested gate live until a snapshot is available', async () => {
+    const { previews, home, farRoom, nearFar, place, frame } = await lookingAtPrevRoom(false);
+    try {
+      place(0, ROUTE_LENGTH / 2 - 72);
+      expect(frame(home.portals).filter(r => r.scene === farRoom.scene)).toHaveLength(1);
+      const live = windowFor(previews, nearFar.aperture)!;
+      expect(live.liveBlend.value).toBe(1);
+      expect(live.hasSnap.value).toBe(0);
+      await previews.refreshSnapshots(home);
+      expect(live.hasSnap.value).toBe(1);
+      expect(frame(home.portals).filter(r => r.scene === farRoom.scene)).toHaveLength(1);
+      expect(live.liveBlend.value).toBeGreaterThan(0);
+      expect(live.liveBlend.value).toBeLessThan(1);
+    } finally {
+      await previews.clear();
+    }
   });
 
   it.each([0, 1.5])('keeps it steady through the crossing, %s m off-centre', async lateral => {

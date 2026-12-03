@@ -23,6 +23,14 @@ The repo pins `pnpm@12.23.0` via `packageManager` in `package.json` (you can als
 - **Client (Vite + WebGPU):** `http://localhost:5173` (proxies `/ws` and `/api` to the multiplayer server)
 - **Multiplayer Server (`ws`):** `http://localhost:3001`
 
+## Export a walking loop
+
+With `pnpm dev` running, open the [local walking export studio](http://localhost:5173/labs/walk-export.html). Preview a frame, jump to a portal crossing or the loop seam, and tune speed, camera smoothing, or head motion. **Main rotation** visits the active local rooms once in registry order, using forward doors through warp junctions. **Full catalog** adds archived rooms. The room selector also supports custom orders.
+
+Click **Render video** to save a silent movie under `out/`. Choose up to 4K, 2× supersampling, and H.264, ProRes, or VP9. **Match scene at loop** blends into a replay of the opening approach. Existing output filenames get numbered copies.
+
+For a CLI render, run `pnpm run export:walk`. The default is a Jungle Path and Relay loop at 1080p and 30 fps. **Copy CLI** reproduces your studio settings, or save **Copy JSON** to a file and pass `--config settings.json`. The CLI starts its own local Vite server and uses hardware WebGPU for capture. Use `--browser-executable` to choose a Chrome binary.
+
 ## Add Your Own Room (5-Minute Guide)
 
 Anyone is welcome to contribute a room — by hand or with your favorite coding agent!

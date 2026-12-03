@@ -18,14 +18,23 @@ function hash(x: number, y: number, z: number) {
 
 /** Garden's smoothed lattice-value noise, extended through time. Quintic
  * interpolation keeps cell crossings smooth through their second derivative. */
-function noise(x: number, y: number, z: number) {
-  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  const u = fade(x - ix), v = fade(y - iy), w = fade(z - iz);
-  return mix(
-    mix(mix(hash(ix, iy, iz), hash(ix + 1, iy, iz), u),
-      mix(hash(ix, iy + 1, iz), hash(ix + 1, iy + 1, iz), u), v),
-    mix(mix(hash(ix, iy, iz + 1), hash(ix + 1, iy, iz + 1), u),
-      mix(hash(ix, iy + 1, iz + 1), hash(ix + 1, iy + 1, iz + 1), u), v), w);
+function createNoiseSampler() {
+  let cellX = NaN, cellY = NaN, cellZ = NaN;
+  const corners = new Float64Array(8);
+  return (x: number, y: number, z: number) => {
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    // Adjacent grid samples usually interpolate the same eight lattice values.
+    if (ix !== cellX || iy !== cellY || iz !== cellZ) {
+      cellX = ix; cellY = iy; cellZ = iz;
+      for (let i = 0; i < 8; i++) {
+        corners[i] = hash(ix + (i & 1), iy + ((i >> 1) & 1), iz + (i >> 2));
+      }
+    }
+    const u = fade(x - ix), v = fade(y - iy), w = fade(z - iz);
+    return mix(
+      mix(mix(corners[0], corners[1], u), mix(corners[2], corners[3], u), v),
+      mix(mix(corners[4], corners[5], u), mix(corners[6], corners[7], u), v), w);
+  };
 }
 function smoothMin(a: number, b: number, k: number) {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
@@ -38,6 +47,8 @@ function bounded(value: number, fallback: number, min: number, max: number) {
 function createNoiseField(dissolve: boolean): PortalShapeField {
   // No allocation, noise, trigonometry, or grid rebuilding in sample().
   const grid = new Float32Array(STRIDE * STRIDE);
+  const warpX = createNoiseSampler(), warpY = createNoiseSampler();
+  const broadNoise = createNoiseSampler(), detailNoise = createNoiseSampler();
   let amount = 0, blend = .25;
   let previousSeconds: number | undefined;
   let time = 0;
@@ -67,14 +78,14 @@ function createNoiseField(dissolve: boolean): PortalShapeField {
         const y = row * STEP - EXTENT;
         for (let col = 0; col < STRIDE; col++) {
           const x = col * STEP - EXTENT;
-          const wx = noise(x * .38 + 9.2, y * .38 - 3.7, t * .73 + phase);
-          const wy = noise(x * .38 - 7.1, y * .38 + 5.3, t * .67 + phase + 13);
+          const wx = warpX(x * .38 + 9.2, y * .38 - 3.7, t * .73 + phase);
+          const wy = warpY(x * .38 - 7.1, y * .38 + 5.3, t * .67 + phase + 13);
           const px = (x + wx * warp * 1.25) * frequency;
           const py = (y + wy * warp * 1.25) * frequency;
           // Unequal, non-rotating space/time axes avoid a translating mask or
           // recognizable orbit. Two rotated lattices soften axis alignment.
-          const broad = noise(px + 17.3, py - 8.7, t + phase + 2.6);
-          const detail = noise(px * .87 + py * .72 - 3.8, py * .87 - px * .72 + 4.1, t * 1.31 + phase - 5.2);
+          const broad = broadNoise(px + 17.3, py - 8.7, t + phase + 2.6);
+          const detail = detailNoise(px * .87 + py * .72 - 3.8, py * .87 - px * .72 + 4.1, t * 1.31 + phase - 5.2);
           grid[row * STRIDE + col] = (broad + detail) * .62;
         }
       }

@@ -46,7 +46,7 @@ export function threshold(end: RouteEnd, inset = 0): SpawnPoint {
 }
 
 /** Catalog order is the fallback promenade; explicit endpoints make reciprocal junctions. */
-export function routeGates(id: string, catalog: WorldManifest[]): PortalDefinition[] {
+export function routeGates(id: string, catalog: readonly WorldManifest[]): PortalDefinition[] {
   const rooms = catalog.filter(room => room.kind === 'local');
   const i = rooms.findIndex(room => room.id === id);
   if (i < 0) throw new Error(`Missing local room "${id}"`);

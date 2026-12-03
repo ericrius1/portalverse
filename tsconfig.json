@@ -23,6 +23,7 @@
   },
   "include": [
     "app/**/*",
+    "labs/walk*.ts",
     "packages/**/*",
     "worlds/**/*",
     "vite.config.ts",

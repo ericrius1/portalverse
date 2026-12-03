@@ -72,6 +72,34 @@ describe('organic portal openings', () => {
     handle.dispose!();
   });
 
+  it('advances the hidden crossing boundary and restores the mesh on the first visible update', () => {
+    const hidden = make();
+    const visible = make();
+    try {
+      const positions = hidden.aperture.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const reference = visible.aperture.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const initialVersion = positions.version;
+      for (const time of [2, 5, 8]) {
+        hidden.advanceWhileHidden!(time);
+        visible.update!(1 / 60, time);
+      }
+      expect(positions.version).toBe(initialVersion);
+      // A point halfway between the old and new right edges distinguishes the two phases.
+      const x = (positions.getX(1) + reference.getX(1)) * 0.5 * ORGANIC_PORTAL_SCALE;
+      expect(hidden.containsOpeningPoint!(x, 0, 0)).toBe(reference.getX(1) > positions.getX(1));
+      expect(reference.getX(1)).not.toBeCloseTo(positions.getX(1), 5);
+
+      hidden.update!(0, 8);
+      expect(positions.array).toEqual(reference.array);
+      const caughtUpVersion = positions.version;
+      hidden.update!(0, 8);
+      expect(positions.version).toBe(caughtUpVersion);
+    } finally {
+      hidden.dispose!();
+      visible.dispose!();
+    }
+  });
+
   it('has only an opening and fine rim, and follows the same edge for raycasts and crossings', () => {
     const handle = make();
     expect(handle.group.children).toHaveLength(2);

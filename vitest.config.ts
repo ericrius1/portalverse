@@ -16,6 +16,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     server: { deps: { inline: ['@ericrius1/weft'] } },
-    include: ['packages/**/*.test.ts', 'worlds/**/*.test.ts'],
+    include: ['app/**/*.test.ts', 'packages/**/*.test.ts', 'worlds/**/*.test.ts'],
   },
 });

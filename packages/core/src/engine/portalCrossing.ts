@@ -36,6 +36,34 @@ function depth(handle: Pick<PortalVisualHandle, 'group' | 'aperture'>, point: TH
   return handle.group.worldToLocal(out.copy(point)).z * side;
 }
 
+function detectCrossing(
+  handle: CrossingHandle,
+  previous: THREE.Vector3,
+  current: THREE.Vector3,
+  subject: 'feet' | 'camera',
+): CrossingSide | null {
+  const before = handle.group.worldToLocal(localA.copy(previous));
+  const after = handle.group.worldToLocal(localB.copy(current));
+  let side: CrossingSide;
+  if (before.z > 0 && after.z <= 0) side = 1;
+  else if (before.z < 0 && after.z >= 0 && !isOneWay(handle)) side = -1;
+  else return null;
+
+  const fraction = before.z / (before.z - after.z);
+  const x = THREE.MathUtils.lerp(before.x, after.x, fraction);
+  let y = THREE.MathUtils.lerp(before.y, after.y, fraction);
+  if (!handle.useFullOrientation) {
+    if (subject === 'feet') {
+      if (y < -0.35) return null;
+      y += 1; // Test the traveller's body one metre above their feet.
+    }
+    y -= handle.portalCenterY ?? PORTAL_CENTER_Y;
+  }
+  const inside = handle.containsOpeningPoint?.(x, y, 0.1)
+    ?? (Math.hypot(x, y) < (handle.openingRadius ?? PORTAL_RADIUS) - 0.1);
+  return inside ? side : null;
+}
+
 /**
  * Which face the feet passed through between two frames, or null. The traveller's
  * body must pass inside the circular opening itself. One-way portals ignore the back face.
@@ -45,21 +73,7 @@ export function detectFeetCrossing(
   previousFeet: THREE.Vector3,
   feet: THREE.Vector3,
 ): CrossingSide | null {
-  const before = handle.group.worldToLocal(localA.copy(previousFeet));
-  const after = handle.group.worldToLocal(localB.copy(feet));
-  const radius = handle.openingRadius ?? PORTAL_RADIUS;
-  let withinOpening: boolean;
-  if (handle.useFullOrientation) {
-    withinOpening = handle.containsOpeningPoint?.(after.x, after.y, .1) ?? (Math.hypot(after.x, after.y) < radius - 0.1);
-  } else {
-    const centerY = handle.portalCenterY ?? PORTAL_CENTER_Y;
-    const radialDist = Math.hypot(after.x, after.y + 1.0 - centerY);
-    withinOpening = after.y >= -0.35 && (handle.containsOpeningPoint?.(after.x, after.y + 1 - centerY, .1) ?? (radialDist < radius - 0.1));
-  }
-  if (!withinOpening) return null;
-  if (before.z > 0 && after.z <= 0) return 1;
-  if (!isOneWay(handle) && before.z < 0 && after.z >= 0) return -1;
-  return null;
+  return detectCrossing(handle, previousFeet, feet, 'feet');
 }
 
 /** Which face the camera passed through between two frames, or null. It must pass inside the opening. */
@@ -68,14 +82,7 @@ export function detectCameraCrossing(
   previousCamera: THREE.Vector3,
   camera: THREE.Vector3,
 ): CrossingSide | null {
-  const before = handle.group.worldToLocal(localA.copy(previousCamera));
-  const after = handle.group.worldToLocal(localB.copy(camera));
-  const radius = handle.openingRadius ?? PORTAL_RADIUS;
-  const centerY = handle.useFullOrientation ? 0 : (handle.portalCenterY ?? PORTAL_CENTER_Y);
-  if (!(handle.containsOpeningPoint?.(after.x, after.y - centerY, .1) ?? (Math.hypot(after.x, after.y - centerY) < radius - 0.1))) return null;
-  if (before.z > 0 && after.z <= 0) return 1;
-  if (!isOneWay(handle) && before.z < 0 && after.z >= 0) return -1;
-  return null;
+  return detectCrossing(handle, previousCamera, camera, 'camera');
 }
 
 /** Where the feet and chase camera were last frame and are now. */

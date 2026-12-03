@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "jsx": "react", "types": ["@webgpu/types", "node"],
+    "paths": { "remotion": ["node_modules/remotion"], "@portalverse/core/*": ["packages/core/src/*"] } },
+  "include": ["./**/*", "../scripts/render-walk-video.ts"]
+}

@@ -17,7 +17,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { sessionCatalog } from '../portal/sessionCatalog';
-import type { PortalDefinition, PortalVisualHandle, SpawnPoint, WorldModule } from '../types';
+import type { PortalDefinition, PortalVisualHandle, SpawnPoint, WorldManifest, WorldModule } from '../types';
 import {
   PORTAL_CENTER_Y,
   PORTAL_LENS_REF_DIST,
@@ -35,6 +35,9 @@ type Aperture = PortalVisualHandle['aperture'];
 type LocalLoader = (worldId: string) => Promise<WorldModule> | undefined;
 
 export interface PortalPreviewOptions {
+  catalog?: readonly WorldManifest[];
+  strictCapture?: boolean;
+  portalShapeTime?: (roomId: string, elapsed: number) => number | undefined;
   /** Local room ids in loop order. Defaults to the catalog. */
   order?: readonly string[];
   /** Resolves when there is spare time for the next step of background loading. */
@@ -124,12 +127,23 @@ interface WindowView {
   slot: WindowViewSlot;
   fallback: THREE.Material;
   blendProgress: number;
+  fadingToSnapshot: boolean;
 }
 
 const SNAPSHOT_SIZE = 512;
 const SNAPSHOT_RADIUS = 6.2;
 const SNAPSHOT_REF_DISTANCE = PORTAL_LENS_REF_DIST;
 const LIVE_FADE_DURATION_S = 0.55;
+// Clipped drawing-buffer pixel area. Keep a gap so small camera movements don't toggle a room draw.
+const NESTED_SNAPSHOT_AREA = 16 * 16;
+const NESTED_LIVE_AREA = 24 * 24;
+
+function updateLiveBlend(view: WindowView, dt: number): void {
+  const step = dt / LIVE_FADE_DURATION_S;
+  view.blendProgress = THREE.MathUtils.clamp(view.blendProgress + (view.fadingToSnapshot ? -step : step), 0, 1);
+  const t = view.blendProgress;
+  view.slot.liveBlend.value = t * t * (3 - 2 * t);
+}
 
 const up = new THREE.Vector3(0, 1, 0);
 const turn = new THREE.Quaternion();
@@ -206,6 +220,13 @@ function aimSnapshotLens(lens: SnapshotLens, aperture: Aperture): void {
   aperture.getWorldPosition(lens.center.value);
   lens.right.value.set(1, 0, 0).transformDirection(aperture.matrixWorld).normalize();
   lens.normal.value.set(0, 0, 1).transformDirection(aperture.matrixWorld).normalize();
+}
+
+function bindViewSnapshot(slot: WindowViewSlot, snapshot: PortalSnapshot, aperture: Aperture): void {
+  aimSnapshotLens(slot.lens, aperture);
+  slot.lens.span.value = snapshot.radius * 2;
+  slot.snapTexNode.value = snapshot.target.texture;
+  slot.hasSnap.value = 1;
 }
 
 /** Build a POV-aware parallax TSL texture lookup for a cached portal snapshot. */
@@ -503,9 +524,8 @@ export class PortalPreviews {
   private readonly nearMapping = new THREE.Matrix4();
   private readonly farProxy: Aperture = new THREE.Mesh();
   private readonly farFloor = new THREE.Vector3();
-  /** Openings that were on screen showing only their snapshot last frame, because their room wasn't ready. */
-  private seenWithoutLive = new Set<Aperture>();
-  private nextSeenWithoutLive = new Set<Aperture>();
+  /** Remember a displayed snapshot or an interrupted fade across culling and room promotion. */
+  private readonly savedBlend = new WeakMap<Aperture, { progress: number; fadingToSnapshot: boolean }>();
   private lastElapsed = 0;
   private readonly idle: () => Promise<void>;
   private readonly order: readonly string[];
@@ -531,11 +551,11 @@ export class PortalPreviews {
   constructor(
     private readonly renderer: THREE.WebGPURenderer,
     private readonly load: LocalLoader,
-    options: PortalPreviewOptions = {},
+    private readonly options: PortalPreviewOptions = {},
   ) {
     this.idle = options.idle ?? nextIdle;
-    this.order = options.order ?? catalogOrder;
-    this.useRouteNetwork = !options.order && sessionCatalog.worlds.some(room => room.routeLinks);
+    this.order = options.order ?? options.catalog?.map(room => room.id) ?? catalogOrder;
+    this.useRouteNetwork = !options.catalog && !options.order && sessionCatalog.worlds.some(room => room.routeLinks || room.warpJunction);
     this.windowRadius = options.windowRadius ?? 2;
     this.maxLivePortals = options.maxLivePortals ?? 4;
     this.renderFarPortalsEnabled = options.renderFarPortals ?? true;
@@ -572,7 +592,7 @@ export class PortalPreviews {
     const generation = this.generation;
     const current = () => generation === this.generation && !entry.discarded;
     const ready = module
-      .then(mod => RoomInstance.mount(mod, this.renderer))
+      .then(mod => RoomInstance.mount(mod, this.renderer, this.options.catalog))
       .then(room => this.prepareRoom(room, id, entry, current));
     const entry: Destination = {
       ready, lastSeen: elapsed, pinned: this.windowIds.has(id),
@@ -583,6 +603,7 @@ export class PortalPreviews {
       entry.room = room;
       this.applySnapshotsToRoom(room);
     }).catch(error => {
+      if (this.options.strictCapture) return; // The capture barrier observes the rejected ready promise.
       entry.retryAfter = performance.now() + 5000;
       console.warn(`Portal preview unavailable for "${id}"`, error);
     });
@@ -614,6 +635,10 @@ export class PortalPreviews {
       try {
         await step();
       } catch (error) {
+        if (this.options.strictCapture) {
+          this.disposeRoom(room);
+          throw error;
+        }
         console.warn('Room preparation step failed', error);
       }
     }
@@ -738,6 +763,29 @@ export class PortalPreviews {
     return dest?.ready;
   }
 
+  /** Prepare exactly the scenes the next draw can see, including nested route gates. */
+  async waitForVisibleRooms(room: RoomInstance, elapsed: number): Promise<void> {
+    this.lastElapsed = elapsed;
+    const destinations = new Map<string, Promise<RoomInstance>>();
+    const ready = (id: string) => {
+      let promise = destinations.get(id);
+      if (!promise) {
+        promise = this.prepare(id, true);
+        if (!promise) throw new Error(`Missing local preview for "${id}"`);
+        destinations.set(id, promise);
+      }
+      return promise;
+    };
+    await Promise.all(room.portals.map(async ({ portal }) => {
+      if (portal.remoteUrl) return;
+      const near = await ready(portal.targetWorldId);
+      if (!this.renderFarPortalsEnabled) return;
+      if (portal.targetSpawnId !== 'entrance' && portal.targetSpawnId !== 'exit') return;
+      const far = near.portals.find(p => p.aperture.userData.routeGate && p.portal.id !== portal.targetSpawnId && !p.portal.remoteUrl);
+      if (far) await ready(far.portal.targetWorldId);
+    }));
+  }
+
   /** True when `id` is already mounted and prepared in the preview cache. */
   hasReady(id: string): boolean {
     return Boolean(this.destinations.get(id)?.room);
@@ -839,7 +887,7 @@ export class PortalPreviews {
       .map(entry => entry.id)
       .filter(id => !neighbours.has(id) && this.needsLoad(id));
     const ready = Promise.all(pending).then(() => {});
-    void this.loadQueued(ready);
+    if (!this.options.strictCapture) void this.loadQueued(ready);
     return ready;
   }
 
@@ -919,8 +967,12 @@ export class PortalPreviews {
       this.snapshots.set(key, snap);
     }
 
-    room.update(0.016, 1.0);
-    for (const h of room.portals) h.update?.(0.016, 1.0);
+    // Photograph a capture frame without advancing the room once per snapshot angle.
+    const dt = this.options.strictCapture ? 0 : 0.016;
+    const time = this.options.strictCapture ? this.lastElapsed : 1;
+    room.update(dt, time);
+    const shapeTime = this.options.portalShapeTime?.(room.module.manifest.id, time);
+    for (const h of room.portals) h.update?.(dt, time, shapeTime);
     const spawn = room.portalAnchor(spawnId);
     const forward = new THREE.Vector3(-Math.sin(spawn.yaw), 0, -Math.cos(spawn.yaw));
     const center = new THREE.Vector3(
@@ -988,6 +1040,7 @@ export class PortalPreviews {
       const activeView = this.views.get(handle.aperture);
       if (activeView) {
         activeView.fallback = mat;
+        bindViewSnapshot(activeView.slot, snap, handle.aperture);
       } else {
         handle.aperture.material = mat;
       }
@@ -1032,10 +1085,10 @@ export class PortalPreviews {
     }
   }
 
-  private discard(dest: Destination): void {
+  private discard(dest: Destination): Promise<void> {
     dest.discarded = true;
     dest.wakeIdle?.();
-    void dest.ready.then(room => {
+    return dest.ready.then(room => {
       this.releaseRoomSnapshotMaterials(room);
       room.dispose();
     }, () => {});
@@ -1123,17 +1176,12 @@ export class PortalPreviews {
     const slot = this.allocateViewSlot(isOneWay(handle));
     this.fitViewTarget(slot, bounds, originX, originY);
 
-    // Crossfade from the snapshot only if it was on screen last frame because the room
-    // wasn't ready. Openings that were already live (including the far-end portal you
-    // just walked toward) and openings just coming into view start live.
-    const startBlended = !snapshot || !this.seenWithoutLive.has(aperture);
-    slot.liveBlend.value = startBlended ? 1.0 : 0.0;
+    const saved = this.savedBlend.get(aperture);
+    const progress = snapshot ? saved?.progress ?? 1 : 1;
+    this.savedBlend.delete(aperture);
 
     if (snapshot) {
-      aimSnapshotLens(slot.lens, aperture);
-      slot.lens.span.value = snapshot.radius * 2.0;
-      slot.snapTexNode.value = snapshot.target.texture;
-      slot.hasSnap.value = 1.0;
+      bindViewSnapshot(slot, snapshot, aperture);
     } else {
       slot.hasSnap.value = 0.0;
     }
@@ -1142,7 +1190,8 @@ export class PortalPreviews {
     const view: WindowView = {
       slot,
       fallback,
-      blendProgress: startBlended ? 1 : 0,
+      blendProgress: progress,
+      fadingToSnapshot: false,
     };
     this.views.set(aperture, view);
     return view;
@@ -1157,6 +1206,7 @@ export class PortalPreviews {
   /** Release only active aperture WindowViews (keeping preloaded rooms & snapshots intact). */
   releaseViews(): void {
     for (const [aperture, view] of this.views) {
+      this.savedBlend.set(aperture, { progress: view.blendProgress, fadingToSnapshot: view.fadingToSnapshot });
       this.release(aperture, view);
     }
   }
@@ -1200,17 +1250,18 @@ export class PortalPreviews {
     this.viewProjection.multiplyMatrices(viewer.projectionMatrix, viewer.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewProjection, viewer.coordinateSystem);
 
-    const visible = handles.filter(({ portal, aperture }) => {
+    const inFrustum = handles.filter(({ portal, aperture }) => {
       if (portal.remoteUrl) return false;
       aperture.updateWorldMatrix(true, false);
       return this.frustum.intersectsObject(aperture);
     }).sort((a, b) => a.triggerCenter.distanceToSquared(viewer.position) -
-      b.triggerCenter.distanceToSquared(viewer.position)).slice(0, this.maxLivePortals);
+      b.triggerCenter.distanceToSquared(viewer.position));
+    const visible = inFrustum.slice(0, this.maxLivePortals);
 
     const used = new Set<Aperture>();
-    const animated = new Set<RoomInstance>();
+    const shownAsSnapshot = new Set<Aperture>();
+    const animated = new Map<RoomInstance, PortalVisualHandle | undefined>();
     const previous = this.renderer.getRenderTarget();
-    this.nextSeenWithoutLive.clear();
     let presented = false;
     try {
       for (const handle of visible) {
@@ -1218,12 +1269,14 @@ export class PortalPreviews {
         const dest = this.request(portal.targetWorldId, elapsed);
         const room = dest?.room;
         if (!room) {
-          this.nextSeenWithoutLive.add(aperture);
+          this.savedBlend.set(aperture, { progress: 0, fadingToSnapshot: true });
+          shownAsSnapshot.add(aperture);
           continue;
         }
         portalPixels(aperture, viewer, this.size, this.bounds);
         if (!this.bounds.z || !this.bounds.w) continue;
-        this.animate(room, dt, elapsed, animated);
+        const receiving = room.portals.find(p => p.portal.id === portal.targetSpawnId);
+        this.animate(room, receiving, dt, elapsed, animated);
         const spawn = room.portalAnchor(portal.targetSpawnId);
         framePortal(this.camera, viewer, aperture, spawn,
           portal.position[1], portal.yaw ?? 0, this.size, this.bounds);
@@ -1231,7 +1284,7 @@ export class PortalPreviews {
 
         // Draw the portal at the far end of this room first, so this room's view shows it live.
         if (this.renderFarPortalsEnabled) {
-          this.renderFarPortal(handle, room, spawn, viewer, direct, dt, elapsed, animated, used);
+          this.renderFarPortal(handle, room, spawn, viewer, direct, dt, elapsed, animated, used, shownAsSnapshot);
         }
 
         if (direct) {
@@ -1241,11 +1294,8 @@ export class PortalPreviews {
         } else {
           const snap = this.getSnapshot(portal);
           const view = this.view(handle, this.bounds, snap);
-          if (view.blendProgress < 1) {
-            view.blendProgress = Math.min(1, view.blendProgress + dt / LIVE_FADE_DURATION_S);
-            const t = view.blendProgress;
-            view.slot.liveBlend.value = t * t * (3 - 2 * t);
-          }
+          view.fadingToSnapshot = false;
+          updateLiveBlend(view, dt);
           aperture.material = view.slot.material;
           used.add(aperture);
           this.renderer.setRenderTarget(view.slot.target);
@@ -1278,7 +1328,7 @@ export class PortalPreviews {
         // Fog starts at the threshold: offset it by the virtual camera's compressed distance.
         const distToPortal = Math.hypot(viewer.position.x - portal.position[0], viewer.position.z - portal.position[2]);
         try {
-          this.renderRoom(room, this.camera, portal.targetSpawnId, effectivePortalDistance(distToPortal));
+          this.renderRoom(room, this.camera, receiving, effectivePortalDistance(distToPortal));
         } finally {
           if (attachedProxy && transitAvatar) room.scene.remove(transitAvatar.rig);
         }
@@ -1290,10 +1340,23 @@ export class PortalPreviews {
     } finally {
       this.renderer.setRenderTarget(previous);
     }
-    for (const [aperture, view] of this.views) {
-      if (!used.has(aperture)) this.release(aperture, view);
+    if (!presented) {
+      for (let i = this.maxLivePortals; i < inFrustum.length; i++) {
+        const aperture = inFrustum[i].aperture;
+        if (this.snapshotMaterials.has(aperture)) {
+          this.savedBlend.set(aperture, { progress: 0, fadingToSnapshot: true });
+          shownAsSnapshot.add(aperture);
+        }
+      }
     }
-    [this.seenWithoutLive, this.nextSeenWithoutLive] = [this.nextSeenWithoutLive, this.seenWithoutLive];
+    for (const [aperture, view] of this.views) {
+      if (!used.has(aperture)) {
+        if (!shownAsSnapshot.has(aperture)) {
+          this.savedBlend.set(aperture, { progress: view.blendProgress, fadingToSnapshot: view.fadingToSnapshot });
+        }
+        this.release(aperture, view);
+      }
+    }
     for (const [key, dest] of this.destinations) {
       if (!dest.pinned && elapsed - dest.lastSeen > 4) {
         this.destinations.delete(key);
@@ -1303,16 +1366,28 @@ export class PortalPreviews {
     return presented;
   }
 
-  private animate(room: RoomInstance, dt: number, elapsed: number, animated: Set<RoomInstance>): void {
-    if (animated.has(room)) return;
+  private animate(room: RoomInstance, receiving: PortalVisualHandle | undefined, dt: number, elapsed: number,
+    animated: Map<RoomInstance, PortalVisualHandle | undefined>): void {
+    const shapeTime = this.options.portalShapeTime?.(room.module.manifest.id, elapsed);
+    if (animated.has(room)) {
+      // A second view into this room can expose the gate hidden in the first view.
+      const deferred = animated.get(room);
+      if (deferred && deferred !== receiving) {
+        deferred.update?.(0, elapsed, shapeTime);
+        animated.set(room, undefined);
+      }
+      return;
+    }
     room.update(dt, elapsed);
-    for (const h of room.portals) h.update?.(dt, elapsed);
-    animated.add(room);
+    for (const portal of room.portals) {
+      if (portal === receiving && portal.advanceWhileHidden) portal.advanceWhileHidden(elapsed, shapeTime);
+      else portal.update?.(dt, elapsed, shapeTime);
+    }
+    animated.set(room, receiving?.advanceWhileHidden ? receiving : undefined);
   }
 
   /** Render a destination room with its fog starting at the threshold and its receiving portal hidden. */
-  private renderRoom(room: RoomInstance, camera: THREE.Camera, receivingId: string | undefined, fogOffset: number): void {
-    const receiving = room.portals.find(p => p.portal.id === receivingId);
+  private renderRoom(room: RoomInstance, camera: THREE.Camera, receiving: PortalVisualHandle | undefined, fogOffset: number): void {
     const fog = room.scene.fog instanceof THREE.Fog ? room.scene.fog : null;
     const fogNear = fog?.near ?? 0;
     const fogFar = fog?.far ?? 0;
@@ -1348,8 +1423,9 @@ export class PortalPreviews {
     direct: boolean,
     dt: number,
     elapsed: number,
-    animated: Set<RoomInstance>,
+    animated: Map<RoomInstance, PortalVisualHandle | undefined>,
     used: Set<Aperture>,
+    shownAsSnapshot: Set<Aperture>,
   ): void {
     // The lens stretches depth along the near portal's axis, which only lines up with the
     // far gate when we arrive at one of this room's route thresholds.
@@ -1361,7 +1437,8 @@ export class PortalPreviews {
     if (!far) return;
     const farRoom = this.request(far.portal.targetWorldId, elapsed)?.room;
     if (!farRoom) {
-      this.nextSeenWithoutLive.add(far.aperture);
+      this.savedBlend.set(far.aperture, { progress: 0, fadingToSnapshot: true });
+      shownAsSnapshot.add(far.aperture);
       return;
     }
 
@@ -1383,9 +1460,37 @@ export class PortalPreviews {
     if (right <= left || bottom <= top) return;
     fb.set(left, top, right - left, bottom - top);
 
+    const area = fb.z * fb.w;
+    const snapshotMaterial = this.snapshotMaterials.get(far.aperture);
+    const live = this.views.get(far.aperture);
+    const alreadyUsed = used.has(far.aperture);
+    if (alreadyUsed) {
+      // A closer portal already stepped this opening's live blend for the current frame.
+      if (snapshotMaterial && area < NESTED_SNAPSHOT_AREA) {
+        far.aperture.material = snapshotMaterial;
+        return;
+      }
+    } else {
+      const saved = this.savedBlend.get(far.aperture);
+      const wasLive = live ? !live.fadingToSnapshot : !!saved && saved.progress > 0 && !saved.fadingToSnapshot;
+      const minArea = wasLive ? NESTED_SNAPSHOT_AREA : NESTED_LIVE_AREA;
+      const useSnapshot = !!snapshotMaterial && area < minArea;
+      if (live) {
+        live.fadingToSnapshot = useSnapshot;
+        updateLiveBlend(live, dt);
+      }
+      if (snapshotMaterial && useSnapshot && (!live || live.blendProgress === 0)) {
+        // The parent draws next, before end-of-frame cleanup releases any old live slot.
+        far.aperture.material = snapshotMaterial;
+        this.savedBlend.set(far.aperture, { progress: 0, fadingToSnapshot: true });
+        shownAsSnapshot.add(far.aperture);
+        return;
+      }
+    }
     far.group.updateWorldMatrix(true, false);
     this.farFloor.setFromMatrixPosition(far.group.matrixWorld).applyMatrix4(this.nearMapping);
-    this.animate(farRoom, dt, elapsed, animated);
+    const receiving = farRoom.portals.find(p => p.portal.id === far.portal.targetSpawnId);
+    this.animate(farRoom, receiving, dt, elapsed, animated);
     const farSpawn = farRoom.portalAnchor(far.portal.targetSpawnId);
     framePortal(this.farCamera, viewer, this.farProxy, farSpawn,
       this.farFloor.y, (far.portal.yaw ?? 0) + turn, this.size, fb);
@@ -1394,16 +1499,12 @@ export class PortalPreviews {
     // relative to wherever that pass starts on screen.
     const farSnap = this.getSnapshot(far.portal);
     const view = this.view(far, fb, farSnap, direct ? 0 : nb.x, direct ? 0 : nb.y);
-    if (view.blendProgress < 1) {
-      view.blendProgress = Math.min(1, view.blendProgress + dt / LIVE_FADE_DURATION_S);
-      const t = view.blendProgress;
-      view.slot.liveBlend.value = t * t * (3 - 2 * t);
-    }
+    if (!alreadyUsed && !live) updateLiveBlend(view, dt);
     far.aperture.material = view.slot.material;
     used.add(far.aperture);
     this.renderer.setRenderTarget(view.slot.target);
     const farDistance = Math.hypot(viewer.position.x - this.farFloor.x, viewer.position.z - this.farFloor.z);
-    this.renderRoom(farRoom, this.farCamera, far.portal.targetSpawnId, effectivePortalDistance(farDistance));
+    this.renderRoom(farRoom, this.farCamera, receiving, effectivePortalDistance(farDistance));
   }
 
   async clear(): Promise<void> {
@@ -1417,8 +1518,6 @@ export class PortalPreviews {
     this.compileTarget = undefined;
     const compileFinished = this.compiling ?? Promise.resolve();
     this.releaseViews();
-    this.seenWithoutLive.clear();
-    this.nextSeenWithoutLive.clear();
     // Detach this generation now. GPU resources that a compile may still be
     // reading stay alive until that compile releases the renderer.
     const slots = this.viewPool.splice(0);
@@ -1426,10 +1525,11 @@ export class PortalPreviews {
     const snapshots = [...this.snapshots.values()];
     this.snapshotMaterials.clear();
     this.snapshots.clear();
-    for (const dest of this.destinations.values()) this.discard(dest);
+    const discarded = Array.from(this.destinations.values(), dest => this.discard(dest));
     this.destinations.clear();
 
     await compileFinished;
+    if (this.options.strictCapture) await Promise.all(discarded);
     for (const slot of slots) {
       slot.target.dispose();
       slot.material.dispose();
