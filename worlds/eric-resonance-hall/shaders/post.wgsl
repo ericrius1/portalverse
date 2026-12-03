@@ -6,25 +6,15 @@
 //   the air's glow the fire's light scattered by the hall's haze (an exact point-light integral along the ray), the
 //                  moon's shafts through the window panes (marched), and when the air is freezing, diamond dust
 //                  glittering in them
-//   sound          each struck note's wavefront: a train of crests a true wavelength apart (λ = c/f at the dial's
-//                  temperature), expanding at a slowed speed, its centre risen by the warm vault's refraction, fading
-//                  as 1/r and by the air's absorption at its pitch; with the walls' first reflections as the same
-//                  spheres about the image sources (a wavefront meets a wall and comes back as if from behind it)
 //   paths          the direct path from the soundboard to your ears and the six first-order reflection paths, as
 //                  threads of light carrying pulses at the waves' speed
 //   bloom          the scene's bright parts, blurred through a mip chain (bloom.wgsl prefilters it)
 #include "./common"
 #include "weft/fullscreen"
 
-struct Wave {
-  c: vec4f,   // xyz the wavefront's centre (risen by refraction), w its front's radius (m)
-  a: vec4f,   // x the crests' spacing (m: the true wavelength), y amplitude, z pitch hue (0 low .. 1 high), w absorption (1/m)
-  b: vec4f,   // x crest thickness (m), y the note's release fade, z, w unused
-}
 @group(2) @binding(0) var sceneTex: texture_2d<f32>;
 @group(2) @binding(1) var depthTex: texture_depth_2d;
 @group(2) @binding(2) var bloomTex: texture_2d<f32>;
-@group(2) @binding(3) var<storage, read> waves: array<Wave>;
 
 const CEIL = 11.534; // ../layout.ts CEILING_Y
 /** each mirror plane: axis (0 x, 1 y, 2 z), where, and how much pressure it sends back (√(1 − α)) */
@@ -40,19 +30,6 @@ fn mirrorP(p: vec3f, j: u32) -> vec3f {
   let a = axes[j];
   q[a] = 2.0 * at[j] - p[a];
   return q;
-}
-
-/** a pitch's colour: deep amber for the bass, gold, green, to violet for the treble */
-fn pitchColor(h: f32) -> vec3f {
-  let amber = vec3f(1.0, 0.46, 0.12);
-  let gold = vec3f(1.0, 0.82, 0.35);
-  let jade = vec3f(0.45, 1.0, 0.7);
-  let sky = vec3f(0.35, 0.75, 1.0);
-  if (h > 0.99) { return vec3f(1.0, 0.95, 0.85); }
-  let x = sat(h) * 3.0;
-  if (x < 1.0) { return mix(amber, gold, x); }
-  if (x < 2.0) { return mix(gold, jade, x - 1.0); }
-  return mix(jade, sky, x - 2.0);
 }
 
 // ---------------------------------------------------------------- heat shimmer
@@ -139,61 +116,6 @@ fn moonShafts(ro: vec3f, rd: vec3f, dist: f32, px: vec2f) -> vec3f {
     }
   }
   return G.moonColor.rgb * (acc * dt * hg * G.heat.y * 7.0 + dust * G.heat.z * 0.35);
-}
-
-// ---------------------------------------------------------------- the sound
-fn waveLight(ro: vec3f, rd: vec3f, dist: f32) -> vec3f {
-  let count = u32(G.waves.x);
-  if (count == 0u || G.quality.y < 0.5) { return vec3f(0.0); }
-  let images = select(1u, 7u, G.waves.z > 0.5);
-  let K = u32(G.waves.w);
-  var refl = PLANE_R;
-  var col = vec3f(0.0);
-  for (var i = 0u; i < count; i++) {
-    let w = waves[i];
-    let R = w.c.w;
-    if (R <= 0.0) { continue; }
-    let lam = w.a.x;
-    let sigma = w.b.x;
-    var acc = 0.0;
-    for (var j = 0u; j < images; j++) {
-      var c = w.c.xyz;
-      var gain = 1.0;
-      if (j > 0u) { c = mirrorP(c, j - 1u); gain = refl[j - 1u] * 0.6; }
-      let oc = ro - c;
-      let b = dot(oc, rd);
-      let c2 = dot(oc, oc);
-      let h2 = max(c2 - b * b, 0.0);
-      let tc = -b;
-      // (a sphere that can't reach the ray's span adds nothing)
-      if (sqrt(h2) > R + sigma * 3.0) { continue; }
-      for (var k = 0u; k < K; k++) {
-        let r = R - f32(k) * lam;
-        if (r <= 0.05) { break; }
-        // amplitude: spherical spreading (softened so near crests don't blind), the air's absorption at this pitch,
-        // the crest train's envelope
-        let env = (1.0 - f32(k) / f32(K)) ;
-        let A = w.a.y * gain * env * env / (1.0 + 0.3 * r) * exp(-w.a.w * r);
-        if (A < 0.002) { continue; }
-        let disc = r * r - h2;
-        if (disc > 0.0) {
-          let s = sqrt(disc);
-          // (a shell glows at its rims, where the eye looks along it, and only faintly face on: a fresnel-like g²)
-          let g0 = min(r / s, 5.0);
-          let graze = 0.12 + g0 * g0 * 0.2;
-          let ta = tc - s;
-          let tb = tc + s;
-          if (ta > 0.0 && ta < dist) { acc += A * graze * sigma * smoothstep(0.4, 2.5, ta); }
-          if (tb > 0.0 && tb < dist) { acc += A * graze * sigma * smoothstep(0.4, 2.5, tb); }
-        } else if (tc > 0.0 && tc < dist) {
-          let miss = sqrt(h2) - r;
-          acc += A * 10.0 * sigma * exp(-(miss * miss) / (sigma * sigma)) * smoothstep(0.4, 2.5, tc);
-        }
-      }
-    }
-    col += pitchColor(w.a.z) * acc * w.b.y;
-  }
-  return col * 0.9;
 }
 
 /** the closest approach of the ray (0..tmax) to the segment a→b: its distance, how far along the segment, along the ray */
@@ -303,7 +225,6 @@ fn bloomAt(px: vec2f) -> vec3f {
   var col = textureSampleLevel(sceneTex, samp_linear, spx / texSize, 0.0).rgb;
   col += fireInScatter(ro, rd, dist);
   col += moonShafts(ro, rd, dist, px);
-  col += waveLight(ro, rd, dist);
   col += pathLight(ro, rd, dist);
   col += bloomAt(spx) * G.quality.w;
   // the white balance follows the air: warmer when it's hot, bluer when it's freezing

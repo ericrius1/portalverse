@@ -60,11 +60,6 @@ export interface FullscreenOut {
   pos: Vec4;
   uv: Vec2;
 }
-export interface Wave {
-  c: Vec4;
-  a: Vec4;
-  b: Vec4;
-}
 
-declare const shader: Shader<{ Frame: Frame; Globals: Globals; Surface: Surface; FullscreenOut: FullscreenOut; Wave: Wave }, 'frame' | 'G' | 'waves' | 'shadowMap' | 'sceneTex' | 'depthTex' | 'bloomTex' | 'samp_linear' | 'samp_repeat' | 'samp_nearest' | 'samp_shadow'>;
+declare const shader: Shader<{ Frame: Frame; Globals: Globals; Surface: Surface; FullscreenOut: FullscreenOut }, 'frame' | 'G' | 'shadowMap' | 'sceneTex' | 'depthTex' | 'bloomTex' | 'samp_linear' | 'samp_repeat' | 'samp_nearest' | 'samp_shadow'>;
 export default shader;

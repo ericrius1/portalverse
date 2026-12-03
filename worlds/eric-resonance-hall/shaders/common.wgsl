@@ -12,13 +12,13 @@ struct Globals {
   ambient: vec4f,       // rgb the hall's fill, w how hot the air is (0 freezing .. 1 hot)
   vp: vec4f,            // this view's viewport in the target (px): x, y, w, h
   shadowVP: mat4x4f,    // the fire's shadow camera
-  waves: vec4f,         // x the waves in the buffer, y their speed on screen (m/s), z reflections shown, w crests per note
+  waves: vec4f,         // y the visible wave speed (m/s), also used for pulses on the acoustic paths
   listener: vec4f,      // xyz the listener's ears, w the paths shown (0/1)
   source: vec4f,        // xyz the piano's soundboard, w unused
   heat: vec4f,          // x heat shimmer, y haze density, z cold sparkle, w white balance (-1 cool .. 1 warm)
   pipes: vec4f,         // xyz the three pipes' frequencies (Hz), w their level (0..1)
   dial: vec4f,          // x the needle (0..1 over the dial's range), y the thermometer's column (0..1), z, w unused
-  quality: vec4f,       // x volumetric steps, y waves on, z path pulse speed, w the bloom's strength
+  quality: vec4f,       // x volumetric steps, w the bloom's strength
 }
 @group(1) @binding(0) var<uniform> G: Globals;
 @group(1) @binding(1) var shadowMap: texture_depth_2d;
