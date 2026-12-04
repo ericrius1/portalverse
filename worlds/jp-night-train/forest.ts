@@ -238,6 +238,42 @@ export function loadTreeAtlas(): Promise<HTMLImageElement | null> {
   return atlasPromise;
 }
 
+export interface TreeAtlasRgba {
+  readonly data: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Rasterize the decoded tree atlas into straight RGBA8 bytes so Three.js uploads it via `writeTexture`
+ * rather than `copyExternalImageToTexture` (avoids WebKit/Safari WebGPU alpha corruption on images
+ * that have also been drawn to a 2D canvas).
+ */
+export function extractTreeAtlasRgba(atlasImg: HTMLImageElement | null = loadedAtlasImage): TreeAtlasRgba | null {
+  if (typeof document === 'undefined' || !atlasImg) return null;
+  const width = atlasImg.naturalWidth || atlasImg.width;
+  const height = atlasImg.naturalHeight || atlasImg.height;
+  if (width <= 0 || height <= 0) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(atlasImg, 0, 0, width, height);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    return {
+      data: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+      width,
+      height,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
 let sharedScratchCanvas: HTMLCanvasElement | null = null;
 
 /** Distant 360° mountain-ridge treeline layout stamped into channel A (3) of `forestTex` at exact 1:1 sky aspect. */

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Group, Ray, Vector3 } from 'three/webgpu';
 import { detectFeetCrossing, resolveTransit } from '@portalverse/core/engine/portalCrossing';
@@ -9,8 +10,8 @@ import {
 } from './layout';
 import { anchorFromPlayerZ, evaluateTrainMotion, railBumpAt, trackCurvature, trackHeading } from './motion';
 import {
-  ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, MAX_LAYER_CARDS, fillLayerCardBuffers,
-  forestSilhouettePixels, forestTransmittance, moonDirInRoom, moonSkyForElevation,
+  ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, MAX_LAYER_CARDS, extractTreeAtlasRgba,
+  fillLayerCardBuffers, forestSilhouettePixels, forestTransmittance, moonDirInRoom, moonSkyForElevation,
 } from './forest';
 import { DEFAULT_TRAIN_CONTROLS, evaluateLampFlicker, getTrainControls, kelvinToLinearRgb, setTrainControls } from './controls';
 
@@ -448,6 +449,49 @@ describe('moonlight through windows, turns, and passing forest foliage', () => {
         expect(size[i * 4 + 2]).toBeGreaterThan(0.2);
         expect(size[i * 4 + 2]).toBeLessThan(0.8);
       }
+    }
+  });
+
+  it('stores trees-atlas.png as 8-bit RGBA and extracts straight RGBA bytes cleanly', () => {
+    const png = readFileSync(new URL('./trees-atlas.png', import.meta.url));
+    // PNG signature (8 bytes) + IHDR length/type (8 bytes) + width (4) + height (4) + bitDepth (1) + colorType (1)
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    expect(png.subarray(12, 16).toString('ascii')).toBe('IHDR');
+    expect(png.readUInt32BE(16)).toBe(1536);
+    expect(png.readUInt32BE(20)).toBe(1152);
+    expect(png[24]).toBe(8);
+    expect(png[25]).toBe(6); // 8-bit RGBA (not gray+alpha colorType 4, which triggers WebKit WebGPU alpha corruption)
+
+    expect(extractTreeAtlasRgba(null)).toBeNull();
+
+    const prevDocument = globalThis.document;
+    try {
+      const samplePixels = new Uint8ClampedArray([0, 0, 0, 0, 255, 255, 255, 255]);
+      let cleared = false;
+      const fakeCanvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          clearRect: () => {},
+          drawImage: () => {},
+          getImageData: () => ({ data: samplePixels }),
+        }),
+      };
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          createElement: () => fakeCanvas,
+        },
+      });
+      const extracted = extractTreeAtlasRgba({ naturalWidth: 2, naturalHeight: 1 } as HTMLImageElement);
+      cleared = fakeCanvas.width === 0 && fakeCanvas.height === 0;
+      expect(cleared).toBe(true);
+      expect(extracted).not.toBeNull();
+      expect(extracted?.width).toBe(2);
+      expect(extracted?.height).toBe(1);
+      expect(Array.from(extracted!.data)).toEqual([0, 0, 0, 0, 255, 255, 255, 255]);
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDocument });
     }
   });
 });

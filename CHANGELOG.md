@@ -2,6 +2,12 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Night Train tree silhouettes on iPad / Safari (2026-12-03)
+
+### Fixed
+
+- Nearby passing trees and their ground shadows stay solid silhouettes on iPad and Safari WebGPU instead of hollow outlines. Re-encoded the tree atlas from 8-bit grayscale+alpha to 8-bit RGBA and uploaded straight RGBA pixels via `DataTexture` to avoid WebKit’s `copyExternalImageToTexture` alpha corruption on images previously drawn to a 2D canvas.
+
 ## Night Train mobile sky and book controls (2026-12-03)
 
 ### Fixed

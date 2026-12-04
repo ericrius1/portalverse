@@ -32,8 +32,8 @@ import { geometryOf, trainKit, type PartName, type TrainParts } from './geometry
 import { evaluateTrainMotion, railBumpAt, trackHeading } from './motion';
 import {
   ATLAS_COLS, ATLAS_ROWS, FOREST_LAYERS, FOREST_TEX_H, FOREST_TEX_W, LAYER_TILE_REPS, MAX_LAYER_CARDS,
-  fillLayerCardBuffers, forestSilhouettePixels, forestTransmittance, loadTreeAtlas, moonDirInRoom, moonSkyForElevation,
-  paintForestSilhouettePixels,
+  extractTreeAtlasRgba, fillLayerCardBuffers, forestSilhouettePixels, forestTransmittance, loadTreeAtlas,
+  moonDirInRoom, moonSkyForElevation, paintForestSilhouettePixels,
 } from './forest';
 import { createGroundTreeShadows, type TreeShadowLayerInput } from './treeShadows';
 import { createHamlets } from './hamlets';
@@ -438,16 +438,20 @@ export default defineRoom('jp-night-train', {
     disposers.push(hamlets.dispose);
 
     // 3 parallax layers of instanced vector tree silhouettes (Plane, top-down `+` Cross, or Y-Billboarded; 3 draw calls total)
-    const treeAtlasTex: THREE.Texture = treeAtlasImg
-      ? own(new THREE.Texture(treeAtlasImg))
-      : own(new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1, THREE.RGBAFormat));
+    const treeAtlasRgba = extractTreeAtlasRgba(treeAtlasImg);
+    const treeAtlasTex: THREE.Texture = treeAtlasRgba
+      ? own(new THREE.DataTexture(treeAtlasRgba.data, treeAtlasRgba.width, treeAtlasRgba.height, THREE.RGBAFormat, THREE.UnsignedByteType))
+      : treeAtlasImg
+        ? own(new THREE.Texture(treeAtlasImg))
+        : own(new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1, THREE.RGBAFormat));
+    const hasTreeAtlas = Boolean(treeAtlasRgba || treeAtlasImg);
     treeAtlasTex.flipY = false;
     treeAtlasTex.wrapS = THREE.ClampToEdgeWrapping;
     treeAtlasTex.wrapT = THREE.ClampToEdgeWrapping;
-    treeAtlasTex.minFilter = treeAtlasImg ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    treeAtlasTex.minFilter = hasTreeAtlas ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     treeAtlasTex.magFilter = THREE.LinearFilter;
-    treeAtlasTex.generateMipmaps = Boolean(treeAtlasImg);
-    if (treeAtlasImg) treeAtlasTex.anisotropy = 4;
+    treeAtlasTex.generateMipmaps = hasTreeAtlas;
+    if (hasTreeAtlas) treeAtlasTex.anisotropy = 4;
     treeAtlasTex.colorSpace = THREE.NoColorSpace;
     treeAtlasTex.needsUpdate = true;
 
