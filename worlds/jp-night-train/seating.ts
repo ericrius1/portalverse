@@ -219,7 +219,7 @@ export function mountWindowSeats(ctx: WorldContext, cars: readonly THREE.Group[]
       closeReader = openReader(book, canvas, event => {
         move(event);
         const player = ctx.player;
-        return player && aimFromPointer(player.camera) ? book.pageUnderRay(raycaster) : 0;
+        return player && aimFromPointer(player.camera) ? book.heldBookHit(raycaster, event.pointerType === 'touch') : null;
       }, () => {
         closeReader = undefined;
         endInspectionHold(SEAT_SETTLE_SECONDS);

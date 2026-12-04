@@ -10,6 +10,9 @@ const WIDTH = 0.225, HEIGHT = 0.30, DEPTH = 0.019;
 const SPINE_WIDTH = 0.020;
 const SEGMENTS = 30;
 const HALF_FOLD = THREE.MathUtils.degToRad(7.5);
+const TOUCH_MARGIN = 0.012; // metres around each half of the held book
+
+export type HeldBookHit = 'left-page' | 'right-page' | 'body' | null;
 
 // A cut paper block has irregular warm seams between leaves. A mipmapped strip
 // keeps them visible up close and blends them into paper at carriage distances.
@@ -114,6 +117,14 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
   }
   const { hinge: leftHinge, stack: leftStack } = half(-1);
   const { hinge: rightHinge, stack: rightStack } = half(1);
+  const touchBox = new THREE.Box3(), touchRay = new THREE.Ray(), toHinge = new THREE.Matrix4();
+  function nearStack(ray: THREE.Ray, hinge: THREE.Group, stack: typeof leftStack) {
+    const x = stack.position.x;
+    touchBox.min.set(x - WIDTH / 2, -HEIGHT / 2, -DEPTH * stack.scale.z);
+    touchBox.max.set(x + WIDTH / 2, HEIGHT / 2, 0);
+    touchBox.expandByScalar(TOUCH_MARGIN);
+    return touchRay.copy(ray).applyMatrix4(toHinge.copy(hinge.matrixWorld).invert()).intersectsBox(touchBox);
+  }
   const spineGeometry = new THREE.BoxGeometry(SPINE_WIDTH, HEIGHT - 0.001, 1);
   const openSpine = openBinding(HEIGHT);
   const spine = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(spineGeometry, binding.spine.held);
@@ -370,10 +381,23 @@ export function makeTableBook(car: THREE.Group, tableMaterial: TableMaterial) {
       yaw += dx * Math.PI * 1.4;
       pitch = THREE.MathUtils.clamp(pitch + dy * Math.PI * 0.55, -Math.PI / 5, Math.PI / 5);
     },
-    pageUnderRay(ray: THREE.Raycaster) {
+    heldBookHit(ray: THREE.Raycaster, touch: boolean): HeldBookHit {
       root.updateWorldMatrix(true, true);
-      const hit = ray.intersectObjects([left, right], false)[0];
-      return hit ? (hit.object === left ? -1 : 1) : 0;
+      const surfaces: THREE.Object3D[] = [right, rightStack];
+      if (leftHinge.visible) surfaces.push(left, leftStack);
+      if (spine.visible) surfaces.push(spine);
+      if (leaf?.visible) {
+        leaf.computeBoundingSphere();
+        surfaces.push(leaf);
+      }
+      const nearest = ray.intersectObjects(surfaces, false)[0]?.object;
+      if (nearest === left) return 'left-page';
+      if (nearest === right && right.material === rightPage) return 'right-page';
+      if (nearest) return 'body';
+      // A near miss can grab an edge-on book, but only an exact page hit turns a leaf.
+      if (touch && (nearStack(ray.ray, rightHinge, rightStack) ||
+        (leftHinge.visible && nearStack(ray.ray, leftHinge, leftStack)))) return 'body';
+      return null;
     },
     turn,
     update(dt: number, camera: THREE.PerspectiveCamera) {

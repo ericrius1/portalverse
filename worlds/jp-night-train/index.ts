@@ -16,7 +16,7 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, cameraPosition, cameraProjectionMatrixInverse, clamp, cos, dot, float, floor, instancedBufferAttribute, interleavedGradientNoise,
-  length, mix, modelWorldMatrixInverse, normalLocal, normalWorld, normalize, positionLocal, positionWorld, pow, sampler,
+  length, mix, modelViewProjection, modelWorldMatrixInverse, normalLocal, normalWorld, normalize, positionLocal, positionWorld, pow, sampler,
   screenCoordinate, screenUV, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4, viewportDepthTexture,
   viewportUV,
 } from 'three/tsl';
@@ -417,6 +417,8 @@ export default defineRoom('jp-night-train', {
     // ---- the night outside: warp-room starfield sky + moon + forested ridge, curved moonlit ground, and 3 tree layers
     const skyMat = own(new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthTest: true, depthWrite: false }));
     skyMat.positionNode = positionLocal.add(cameraPosition);
+    // Keep the sky behind the scenery even when the camera's far plane is inside the dome.
+    skyMat.vertexNode = (modelViewProjection as THREE.Node<'vec4'>).xyww;
     skyMat.colorNode = vec4(
       createNightTrainSkyColor({
         skyHeading, moonSky: moonSkyUniform, terrainMist, horizonGlow, forestTex,

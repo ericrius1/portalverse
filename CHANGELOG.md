@@ -2,6 +2,13 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Night Train mobile sky and book controls (2026-12-03)
+
+### Fixed
+
+- The carriage windows show the moon, stars, and distant hills on mobile. The sky draws at the camera’s far plane so shorter viewing distances keep the full backdrop behind the passing scenery.
+- The held book can be rotated by dragging either cover, the spine, or a page edge. A small touch margin makes it easier to grab edge-on. Only printed pages turn on tap, and dragging outside the book looks around the carriage.
+
 ## Resonance Hall sound waves and vaulted ceiling (2026-12-03)
 
 - Sound waves use the scene depth at each crossing of a crest. A doorway between the near and far sides of a wave now shows the light from the near side over its preview. The hall keeps its original pitch colors, wavelength spacing, and wall reflections.

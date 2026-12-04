@@ -1,10 +1,10 @@
 import { paperBackground } from './paper';
 import { pages } from './pages';
-import type { TableBook } from './model';
+import type { HeldBookHit, TableBook } from './model';
 import css from './reader.css?inline';
 
 export function openReader(
-  book: TableBook, canvas: HTMLCanvasElement, pageAtPointer: (e: PointerEvent) => number, onClose: () => void,
+  book: TableBook, canvas: HTMLCanvasElement, bookAtPointer: (e: PointerEvent) => HeldBookHit, onClose: () => void,
   settleIntoSeat: (onArrival: () => void) => void, examineFirst: boolean, lookAround: (dx: number, dy: number) => void,
 ) {
   let phase: 'inspection' | 'seating' | 'reading' = 'inspection';
@@ -29,7 +29,7 @@ export function openReader(
     return el;
   };
   const look = hint('Drag outside', 'Look around');
-  const rotate = hint('Right drag', 'Rotate book');
+  const rotate = hint('Drag book', 'Rotate book');
   const rotateKey = rotate.querySelector('kbd')!;
   const previous = hint('←', 'Previous page', () => step(-1)) as HTMLButtonElement;
   const next = hint('→', 'Next page', () => step(1)) as HTMLButtonElement;
@@ -62,7 +62,7 @@ export function openReader(
     const largePrint = !article.hidden;
     look.hidden = inspecting || largePrint;
     rotate.hidden = phase === 'seating' || largePrint;
-    rotateKey.textContent = inspecting ? 'Drag' : 'Right drag';
+    rotateKey.textContent = inspecting ? 'Drag' : 'Drag book';
     for (const el of [previous, next, progress, enlarge, putBack]) el.hidden = inspecting;
     read.hidden = phase !== 'inspection';
     cancel.hidden = !inspecting;
@@ -150,11 +150,10 @@ export function openReader(
     e.stopImmediatePropagation();
     if (phase === 'seating') return;
     const largePrint = !article.hidden;
-    const side = phase === 'reading' && !largePrint ? pageAtPointer(e) : 0;
-    // Click a page to turn it. Drag the page or use the
-    // secondary button anywhere to inspect it without turning the head.
-    const outside = phase === 'reading' && e.button === 0 && !side;
-    drag = { id: e.pointerId, outside, largePrint, side: e.button === 0 ? side : 0, x: e.clientX, y: e.clientY, distance: 0 };
+    const hit = phase === 'reading' && !largePrint && e.button === 0 ? bookAtPointer(e) : null;
+    const side = hit === 'left-page' ? -1 : hit === 'right-page' ? 1 : 0;
+    const outside = phase === 'reading' && e.button === 0 && hit === null;
+    drag = { id: e.pointerId, outside, largePrint, side, x: e.clientX, y: e.clientY, distance: 0 };
     if (document.pointerLockElement !== canvas && canvas.isConnected && e.isTrusted) {
       canvas.setPointerCapture(e.pointerId);
     }
@@ -175,6 +174,9 @@ export function openReader(
   function clearDrag() {
     if (drag && canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
     drag = undefined;
+  }
+  function cancelPointer(e: PointerEvent) {
+    if (drag?.id === e.pointerId) clearDrag();
   }
   function up(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return;
@@ -199,8 +201,8 @@ export function openReader(
   canvas.addEventListener('contextmenu', context, capture);
   window.addEventListener('pointermove', move, capture);
   window.addEventListener('pointerup', up, capture);
-  window.addEventListener('pointercancel', clearDrag, capture);
-  canvas.addEventListener('lostpointercapture', clearDrag, capture);
+  window.addEventListener('pointercancel', cancelPointer, capture);
+  canvas.addEventListener('lostpointercapture', cancelPointer, capture);
   document.addEventListener('pointerlockchange', clearDrag, capture);
   window.addEventListener('blur', blur, capture);
   window.addEventListener('keyup', keyUp, capture);

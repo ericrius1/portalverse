@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { TableBook } from './model';
+import type { HeldBookHit, TableBook } from './model';
 import { openReader } from './reader';
 
 vi.mock('./pages', () => ({ pages: () => [{ kind: 'title' }, { kind: 'text', lines: ['Hello world'] }] }));
@@ -91,12 +91,12 @@ it('hides the look-around hint while inspecting and keeps the book open on outsi
   };
   const onClose = vi.fn();
   const lookAround = vi.fn();
-  let pageHit = 0;
+  let hit: HeldBookHit = null;
 
   const close = openReader(
     book as unknown as TableBook,
     canvas as unknown as HTMLCanvasElement,
-    () => pageHit,
+    () => hit,
     onClose,
     fn => { arrive = fn; },
     true,
@@ -121,18 +121,18 @@ it('hides the look-around hint while inspecting and keeps the book open on outsi
   arrive!();
   await Promise.resolve();
   expect(lookHint.hidden).toBe(false);
-  expect(rotateHint.querySelector('kbd')!.textContent).toBe('Right drag');
+  expect(rotateHint.querySelector('kbd')!.textContent).toBe('Drag book');
 
-  const pointer = (target: EventTarget, type: string, x: number, y: number) => {
+  const pointer = (target: EventTarget, type: string, x: number, y: number, id = 1) => {
     const ev = Object.assign(new Event(type, { cancelable: true }), {
-      pointerId: 1, button: 0, clientX: x, clientY: y,
+      pointerId: id, pointerType: 'touch', button: 0, clientX: x, clientY: y,
     });
     Object.defineProperty(ev, 'isTrusted', { value: true });
     target.dispatchEvent(ev);
   };
 
   // Clicking outside a page while reading does NOT close the book.
-  pageHit = 0;
+  hit = null;
   pointer(canvas, 'pointerdown', 10, 10);
   pointer(win, 'pointerup', 10, 10);
   expect(onClose).not.toHaveBeenCalled();
@@ -145,8 +145,22 @@ it('hides the look-around hint while inspecting and keeps the book open on outsi
   expect(lookAround).toHaveBeenCalledWith(20, 5);
   expect(onClose).not.toHaveBeenCalled();
 
+  // A drag starting on the back stays with the book after the finger leaves its outline.
+  hit = 'body';
+  pointer(canvas, 'pointerdown', 400, 300);
+  hit = null;
+  pointer(win, 'pointercancel', 100, 100, 2);
+  pointer(win, 'pointermove', 480, 300);
+  pointer(win, 'pointerup', 480, 300);
+  expect(book.rotate).toHaveBeenCalledWith(0.1, 0);
+  expect(lookAround).toHaveBeenCalledTimes(1);
+  hit = 'body';
+  pointer(canvas, 'pointerdown', 400, 300);
+  pointer(win, 'pointerup', 400, 300);
+  expect(book.turn).not.toHaveBeenCalled();
+
   // Clicking a page still turns it.
-  pageHit = 1;
+  hit = 'right-page';
   pointer(canvas, 'pointerdown', 400, 300);
   pointer(win, 'pointerup', 400, 300);
   expect(book.turn).toHaveBeenCalledWith(2);
