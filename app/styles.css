@@ -31,6 +31,16 @@ body {
   -webkit-touch-callout: none;
 }
 
+/* Prevent double-tap zoom on HTML UI while retaining native scrolling/pinch zoom.
+   Game drag surfaces retain their more specific touch-action: none rules. */
+:where(
+  button, a[href], input, select, textarea, label, summary,
+  [role='button'], [role='link'],
+  aside, details, .modal-backdrop, .portal-prompt
+) {
+  touch-action: manipulation;
+}
+
 #viewport {
   position: fixed;
   inset: 0;

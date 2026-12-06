@@ -11,11 +11,14 @@ export interface MobileControlsCallbacks {
 const STICK_MAX_RADIUS = 48;
 const STICK_DEADZONE = 0.12;
 const STICK_AUTO_SPRINT = 0.86;
+// Grounded full-stick walking is 4.1 units/s; the Sprint button restores full range.
+// Flight keeps its existing response and boost rim.
+const STICK_WALK_SCALE = 0.5;
 const TOUCH_LOOK_SENSITIVITY = 0.0052;
 
 /**
  * Multi-touch virtual controls for iPhone, iPad, and Android:
- * - Left thumbstick (floating capture in bottom-left quadrant) with auto-sprint rim
+ * - Left thumbstick with precise grounded walking and the existing flight boost rim
  * - Right viewport drag-look pad (independent pointerId for full multi-touch)
  * - Right-hand thumb-arc action buttons: Jump/Rise, Fly/Land, Boost, 1st/3rd View, Characters
  */
@@ -43,6 +46,8 @@ export class MobileControls {
   private stickPointerId: number | null = null;
   private stickOriginX = 0;
   private stickOriginY = 0;
+  private stickDx = 0;
+  private stickDy = 0;
 
   private lookPointerId: number | null = null;
   private lookLastX = 0;
@@ -106,6 +111,7 @@ export class MobileControls {
       this.btnFly.classList.remove('active');
     }
     this.syncLabels();
+    this.applyStick();
   }
 
   setFirstPerson(firstPerson: boolean): void {
@@ -242,12 +248,13 @@ export class MobileControls {
 
     // --- Boost / Sprint Hold Button ---
     this.btnBoost.addEventListener('pointerdown', (e) => {
-      if (!this.enabled || this.inputLocked) return;
+      if (!this.enabled || this.inputLocked || this.boostPointerId !== null) return;
       e.preventDefault();
       this.boostPointerId = e.pointerId;
       this.btnBoost.setPointerCapture?.(e.pointerId);
       this.btnBoost.classList.add('active');
       this.avatar.setVirtualBoost(true);
+      this.applyStick();
     });
 
     const releaseBoost = (e: PointerEvent) => {
@@ -255,6 +262,7 @@ export class MobileControls {
       this.boostPointerId = null;
       this.btnBoost.classList.remove('active');
       this.avatar.setVirtualBoost(false);
+      this.applyStick();
     };
     this.btnBoost.addEventListener('pointerup', releaseBoost);
     this.btnBoost.addEventListener('pointercancel', releaseBoost);
@@ -295,8 +303,15 @@ export class MobileControls {
   }
 
   private updateStick(clientX: number, clientY: number): void {
-    const rawDx = clientX - this.stickOriginX;
-    const rawDy = clientY - this.stickOriginY;
+    this.stickDx = clientX - this.stickOriginX;
+    this.stickDy = clientY - this.stickOriginY;
+    this.applyStick();
+  }
+
+  private applyStick(): void {
+    if (this.stickPointerId === null) return;
+    const rawDx = this.stickDx;
+    const rawDy = this.stickDy;
     const dist = Math.hypot(rawDx, rawDy);
     const clampedDist = Math.min(dist, STICK_MAX_RADIUS);
     const angle = Math.atan2(rawDy, rawDx);
@@ -312,20 +327,23 @@ export class MobileControls {
     }
 
     const scaled = (normMag - STICK_DEADZONE) / (1 - STICK_DEADZONE);
-    // Gentle response curve for precise walking near center, full speed at edge
-    const curved = Math.pow(scaled, 1.25);
+    const sprintHeld = this.boostPointerId !== null;
+    const curved = this.flying
+      ? Math.pow(scaled, 1.25)
+      : scaled * scaled * (sprintHeld ? 1 : STICK_WALK_SCALE);
     const dirX = Math.cos(angle);
     const dirY = Math.sin(angle);
     const strafe = dirX * curved;
     const forward = -dirY * curved;
-    const autoSprint = normMag >= STICK_AUTO_SPRINT;
+    const autoSprint = this.flying && normMag >= STICK_AUTO_SPRINT;
 
-    this.stickBase.classList.toggle('sprinting', autoSprint);
+    this.stickBase.classList.toggle('sprinting', autoSprint || sprintHeld);
     this.avatar.setVirtualMove(forward, strafe, autoSprint);
   }
 
   private resetStick(): void {
     this.stickPointerId = null;
+    this.stickDx = this.stickDy = 0;
     this.stickBase.classList.remove('active', 'sprinting');
     this.stickBase.style.left = '';
     this.stickBase.style.top = '';

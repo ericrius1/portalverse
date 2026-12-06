@@ -2,6 +2,18 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Precise mobile walking and HTML taps (2026-12-05)
+
+### Changed
+
+- Grounded joystick movement has a gentler quadratic center response and a 4.1 units/s full-stick walk. Sprint uses the existing hold button instead of triggering automatically at the grounded stick rim. Mode and button changes immediately reapply an already-held stick.
+- HTML controls use `touch-action: manipulation` to suppress double-tap page zoom while preserving native scrolling/pinch zoom. Scene drag controls retain their existing touch rules.
+
+### Design and engineering decisions
+
+- Touch walking should make small-object alignment practical on high-refresh tablets. This changes grounded touch movement across rooms, so it is kept separate from the apartment port for UX review. Keyboard movement is unchanged.
+- Preserve upstream Fly/Land, Rise, Boost, the full flight response and flight boost rim, plus chat/voice/Meta controls. Keep the upstream button IDs and avatar API rather than copying the standalone fork's removal of multiplayer and flight.
+
 ## Room effect prewarming and compact doorway warp zones (2026-12-05)
 
 ### Added
