@@ -18,6 +18,18 @@ Notable changes and design decisions in **Portalverse**, newest first. Each sect
 
 - These are opt-in prerequisites for the interactive apartment: glass and water should not compile on first interaction, and compact doorways need a smaller warp zone. The implementation reuses the existing serialized avatar/room compiler without changing room events, capture activation, or ownership of effect resources.
 
+## Portal apertures at grazing camera angles (2026-12-05)
+
+### Fixed
+
+- Live portal windows keep their complete silhouette when the aperture crosses the camera near plane. Foreground geometry still occludes the window and the current room's fog retains its original distance.
+
+### Design and engineering decisions
+
+- Rasterize the aperture on the homogeneous near plane and write its original clamped depth per fragment. This replaces the per-vertex depth clamp that bent eye-plane-crossing triangles and produced jagged holes, while preserving organic warping and both WebGPU/WebGL depth conventions.
+- Added an executable browser regression covering grazing angles, both portal sides, foreground occlusion, and linear/exponential fog; it is documented separately from the Node test suite.
+- The browser check awaits renderer teardown between backends and avoids retrying a failed initialization during cleanup, preserving the original failure instead of creating an unhandled rejection.
+
 ## Night Train tree silhouettes on iPad / Safari (2026-12-03)
 
 ### Fixed

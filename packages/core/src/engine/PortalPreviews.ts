@@ -2,19 +2,16 @@ import * as THREE from 'three/webgpu';
 import {
   abs,
   cameraPosition,
-  cameraProjectionMatrix,
   clamp,
   dot,
   float,
   max,
   mix,
   positionLocal,
-  positionView,
   screenCoordinate,
   texture,
   uniform,
   vec2,
-  vec4,
 } from 'three/tsl';
 import { sessionCatalog } from '../portal/sessionCatalog';
 import type { PortalDefinition, PortalVisualHandle, SpawnPoint, WorldManifest, WorldModule } from '../types';
@@ -1110,12 +1107,11 @@ export class PortalPreviews {
       return this.viewPool.splice(idx, 1)[0];
     }
 
-    const isWebGPU = this.renderer.coordinateSystem === THREE.WebGPUCoordinateSystem;
     const scale = this.portalResolutionScale;
     const targetW = Math.max(1, Math.round(this.size.x * scale));
     const targetH = Math.max(1, Math.round(this.size.y * scale));
     const target = createSceneTarget(targetW, targetH);
-    const material = createPortalWindowMaterial();
+    const material = createPortalWindowMaterial(this.renderer.coordinateSystem);
     material.side = oneWay ? THREE.FrontSide : THREE.DoubleSide;
 
     const bounds = new THREE.Vector4(0, 0, this.size.x, this.size.y);
@@ -1135,11 +1131,6 @@ export class PortalPreviews {
     const snapTexNode = texture(target.texture, lens.uv);
     const blended = mix(snapTexNode, liveColor, liveBlend);
     material.colorNode = mix(liveColor, blended, hasSnap);
-
-    // Preserve aperture silhouette if the plane lies near the eye
-    const mvp = cameraProjectionMatrix.mul(vec4(positionView, 1));
-    const nearZ = isWebGPU ? 0 : mvp.w.negate();
-    material.vertexNode = vec4(mvp.xy, mvp.z.max(nearZ), mvp.w);
 
     return { oneWay, target, material, bounds, pixels, targetSize, resScale, liveBlend, hasSnap, lens, snapTexNode };
   }
