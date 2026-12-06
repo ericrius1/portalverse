@@ -11,7 +11,9 @@ export async function verifyPortalClippingBackends() {
       results.push({ forceWebGL, backend: renderer.backend.constructor.name,
         ...await verifyPortalClipping(renderer) });
     } finally {
-      renderer.dispose();
+      // Failed initialization must not be retried by dispose(), and each backend
+      // must release its resources before the next one starts.
+      if (renderer.initialized) await renderer.dispose();
     }
   }
   return results;
