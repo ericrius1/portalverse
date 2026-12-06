@@ -689,6 +689,12 @@ export class PortalPreviews {
       this.renderer.setRenderTarget(previous);
       for (const object of culled) object.frustumCulled = true;
     }
+    // Prepare hidden interaction effects under the existing serial compile lock.
+    // Both portal/HDR targets and low-profile direct screen rendering need pipelines.
+    for (const object of room.precompileObjects) {
+      await this.compileObjectNow(object, room.scene, true);
+      await this.compileObjectNow(object, room.scene, false);
+    }
   }
 
   /**

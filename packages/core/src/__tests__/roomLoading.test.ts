@@ -36,7 +36,7 @@ function fakeRenderer() {
   let current: THREE.RenderTarget | null = null;
   const renders: THREE.Object3D[] = [];
   const targets: Array<THREE.RenderTarget | null> = [];
-  const compileAsync = vi.fn(async (_scene: THREE.Object3D, _camera: THREE.Camera) => {});
+  const compileAsync = vi.fn(async (_scene: THREE.Object3D, _camera: THREE.Camera, _targetScene?: THREE.Scene) => {});
   const renderer = {
     coordinateSystem: THREE.WebGPUCoordinateSystem,
     getDrawingBufferSize: (out: THREE.Vector2) => out.set(1600, 900),
@@ -49,6 +49,37 @@ function fakeRenderer() {
 }
 
 describe('preparing a room as it loads', () => {
+  it('awaits hidden effects for HDR and screen pipelines without showing them while compilation yields', async () => {
+    const fake = fakeRenderer(), compiling = gate();
+    const effect = new THREE.Group(), mesh = new THREE.Mesh();
+    effect.visible = false; effect.add(mesh);
+    const module = defineRoom(at(1), { mount: ctx => { ctx.precompile!(effect); } });
+    const observed: Array<{ visible: boolean; culled: boolean; target: THREE.RenderTarget | null; scene?: THREE.Scene }> = [];
+    fake.compileAsync.mockImplementation((object, _camera, targetScene) => {
+      if (object !== effect) return Promise.resolve();
+      observed.push({ visible: effect.visible, culled: mesh.frustumCulled, target: fake.target(), scene: targetScene });
+      return compiling.closed;
+    });
+    const previews = new PortalPreviews(fake.renderer, () => Promise.resolve(module), { idle: now });
+    const ready = previews.prepare(at(1))!;
+    await flush();
+    expect(observed).toHaveLength(1);
+    expect(observed[0].visible).toBe(true);
+    expect(observed[0].culled).toBe(false);
+    expect(observed[0].target!.texture.type).toBe(THREE.HalfFloatType);
+    expect(effect.visible).toBe(false);
+    expect(mesh.frustumCulled).toBe(true);
+    expect(previews.takeReady(at(1))).toBeUndefined();
+    compiling.open();
+    const room = await ready;
+    expect(observed).toHaveLength(2);
+    expect(observed[1].target).toBeNull();
+    expect(observed.every(call => call.scene === room.scene)).toBe(true);
+    expect(effect.visible).toBe(false);
+    expect(fake.target()).toBeNull();
+    await previews.clear();
+  });
+
   it('compiles a room against a scene target before it is ready', async () => {
     const fake = fakeRenderer();
     const screen = new THREE.RenderTarget(4, 4);

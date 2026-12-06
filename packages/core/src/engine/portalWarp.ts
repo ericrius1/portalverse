@@ -27,14 +27,14 @@ export function warpFalloff(distance: number, radius = WARP_RADIUS): number {
 
 /** The strongest warp from any portal whose circle the feet are in. */
 export function portalWarp(
-  handles: ReadonlyArray<Pick<PortalVisualHandle, 'triggerCenter'>>,
+  handles: ReadonlyArray<Pick<PortalVisualHandle, 'triggerCenter' | 'warpRadius'>>,
   feet: THREE.Vector3,
   radius = WARP_RADIUS,
 ): number {
   let strongest = 0;
-  for (const { triggerCenter } of handles) {
+  for (const { triggerCenter, warpRadius } of handles) {
     const distance = Math.hypot(feet.x - triggerCenter.x, feet.z - triggerCenter.z);
-    strongest = Math.max(strongest, warpFalloff(distance, radius));
+    strongest = Math.max(strongest, warpFalloff(distance, warpRadius ?? radius));
   }
   return strongest;
 }
