@@ -1,7 +1,8 @@
 import { Vector3 } from 'three/webgpu';
-import { ApartmentNavigation, DOG_BED, WATER_BOWL, HALF_WIDTH } from './navigation';
+import { ApartmentNavigation, DOG_BED, WATER_BOWL } from './navigation';
 import { FetchBall, sweepBall } from './ballPhysics';
 import type { DrinkingWater } from './waterBowl';
+import { findWindowLaunch, windowJumpVelocity, type DogJumpStyle } from './dogJump';
 
 type Visitor = { position: Vector3; forward: Vector3 };
 export type ShibaMode = 'companion' | 'chase' | 'pickup' | 'return' | 'offer' | 'giveUp' | 'drinkApproach' | 'drink' | 'eat' | 'windowApproach' | 'windowJump' | 'outside';
@@ -34,6 +35,8 @@ export class ShibaBehavior {
   private readonly jumpStart = new Vector3();
   private readonly jumpVelocity = new Vector3();
   private jumpTime = 0;
+  private crossZ = 0;
+  jumpStyle: DogJumpStyle = 'realistic';
   get targetKind() { return this.ball.kind; }
   private nextPlan = 0;
   private goal = new Vector3(99, 0, 99);
@@ -53,7 +56,7 @@ export class ShibaBehavior {
     private readonly water: DrinkingWater = {
       collider: nav.collisionBoxes.find(b => b.x0 < WATER_BOWL.x && b.x1 > WATER_BOWL.x && b.z0 < WATER_BOWL.z && b.z1 > WATER_BOWL.z && b.y1 < .2),
       drinkingPosition: () => new Vector3(WATER_BOWL.x, .086, WATER_BOWL.z),
-    }) {
+    }, private readonly readJumpStyle: () => DogJumpStyle = () => 'realistic') {
     this.toys = Array.isArray(toys) ? toys : [toys as FetchBall];
     this.ball = this.toys[0];
     this.route = nav.dogNavigator(0.25);
@@ -67,7 +70,8 @@ export class ShibaBehavior {
     this.headShake = this.time = this.until = this.greetingUntil = this.jumpTime = 0;
     this.nextDrink = 20; this.wasActive = false; this.greet = true;
     this.ball = this.toys[0]; this.seenThrows.clear();
-    this.launchSpot.set(0, 0, 0); this.jumpStart.set(0, 0, 0); this.jumpVelocity.set(0, 0, 0);
+    this.launchSpot.set(0, 0, 0); this.jumpStart.set(0, 0, 0); this.jumpVelocity.set(0, 0, 0); this.crossZ = 0;
+    this.jumpStyle = this.readJumpStyle();
     this.path = []; this.waypoint = this.nextPlan = this.blockedFor = this.chaseStarted = this.lastProgress = 0;
     this.progressPosition.set(0, 0, 0); this.progressBall.set(0, 0, 0);
     this.drinkGoal.set(0, 0, 0); this.drinkWater.set(99, 0, 99);
@@ -103,28 +107,6 @@ export class ShibaBehavior {
       this.progressPosition.copy(this.position); this.progressBall.copy(this.ball.position);
     }
     return this.time - this.lastProgress > 3 || this.time - this.chaseStarted > 25;
-  }
-
-  /** Check the actual ballistic arc using a body-sized sweep, including furniture and the window frame. */
-  private windowJumpVelocity(start: Vector3) {
-    const pane = this.ball.escapedThrough;
-    if (!pane) return;
-    const crossZ = Math.max(pane.z0 + .28, Math.min(pane.z1 - .28, pane.crossZ));
-    const crossY = Math.max(pane.bottom + .13, Math.min(1.55, pane.top - .65));
-    const velocity = new Vector3((pane.side * HALF_WIDTH - start.x) / .42,
-      (crossY - start.y) / .42 + 4.905 * .42, (crossZ - start.z) / .42);
-    const boxes = this.ball.boxes, radius = .24, previous = start.clone().add(new Vector3(0, .31, 0));
-    // A sphere sweep only detects entry, so also reject an initially overlapping body.
-    if (boxes.some(b => b.enabled !== false && previous.x > b.x0 - radius && previous.x < b.x1 + radius &&
-      previous.y > b.y0 - radius && previous.y < b.y1 + radius && previous.z > b.z0 - radius && previous.z < b.z1 + radius)) return;
-    const duration = .42 + .3 / Math.max(.1, Math.abs(velocity.x)), next = new Vector3(), delta = new Vector3();
-    for (let i = 1; i <= 24; i++) {
-      const t = duration * i / 24;
-      next.copy(start).addScaledVector(velocity, t); next.y += .31 - 4.905 * t * t;
-      if (sweepBall(previous, delta.copy(next).sub(previous), boxes, radius)) return;
-      previous.copy(next);
-    }
-    return velocity;
   }
 
   private setMode(mode: ShibaMode, duration = 0) {
@@ -212,22 +194,17 @@ export class ShibaBehavior {
         if (waterPosition && this.planDrink(waterPosition)) this.setMode('drinkApproach');
       }
       if (this.mode === 'chase' && this.ball.kind === 'steak' && this.ball.escapedThrough) {
-        const pane = this.ball.escapedThrough;
-        const z = Math.max(pane.z0 + .28, Math.min(pane.z1 - .28, pane.crossZ));
-        const desired = new Vector3(pane.side * (HALF_WIDTH - 1.3), 0, z);
-        // A small high transom may pass a steak, but cannot fit the companion.
-        const fitsDog = pane.top - pane.bottom >= .78 && pane.bottom <= 1.5;
-        const route = fitsDog ? this.route(this.position, desired) : [];
-        const reachable = route.at(-1);
-        if (reachable && Math.hypot(reachable.x - desired.x, reachable.z - desired.z) < .18 &&
-          this.windowJumpVelocity(new Vector3(reachable.x, .018, reachable.z))) {
-          this.launchSpot.set(reachable.x, 0, reachable.z); this.setMode('windowApproach');
+        this.jumpStyle = this.readJumpStyle();
+        const launch = findWindowLaunch(this.position, this.ball.escapedThrough, this.nav, this.route, this.ball.boxes, this.jumpStyle);
+        if (launch) {
+          this.launchSpot.copy(launch.start); this.crossZ = launch.crossZ; this.setMode('windowApproach');
         } else this.setMode('giveUp', GIVE_UP_SECONDS);
       }
       if (this.mode === 'windowApproach') {
         target.copy(this.launchSpot); face = this.ball.position;
         if (Math.hypot(target.x - this.position.x, target.z - this.position.z) < .06) {
-          const velocity = this.windowJumpVelocity(this.position);
+          const pane = this.ball.escapedThrough;
+          const velocity = pane && windowJumpVelocity(this.position, pane, this.crossZ, this.ball.boxes, this.jumpStyle);
           if (velocity) {
             this.jumpStart.copy(this.position); this.jumpTime = 0; this.jumpVelocity.copy(velocity);
             this.setMode('windowJump'); this.animation = 'Gallop_Jump'; return;

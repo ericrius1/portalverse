@@ -6,6 +6,8 @@ import { ApartmentNavigation } from './navigation';
 import { ShibaBehavior } from './shibaBehavior';
 import type { FetchToy } from './ball';
 import type { DrinkingWater } from './waterBowl';
+import { mountDogJumpControls } from './dogJumpControls';
+import { inPlaceJump } from './shibaJumpAnimation';
 
 /**
  * Average face normals across coincident vertices so the low-poly shiba shades
@@ -107,11 +109,18 @@ export function welcomeShiba(
   smoothShiba(shiba);
   const mixer = new THREE.AnimationMixer(shiba);
   const clips = new Map(gltf.animations.map((clip) => [clip.name, mixer.clipAction(clip)]));
+  const jumpClip = gltf.animations.find(clip => clip.name === 'Gallop_Jump');
+  if (jumpClip) {
+    const groundedJump = inPlaceJump(jumpClip, shiba);
+    clips.set(groundedJump.name, mixer.clipAction(groundedJump));
+  }
   const greeting = clips.get('Jump_ToIdle');
   greeting?.setLoop(THREE.LoopOnce, 1);
-  const leap = clips.get('Gallop_Jump');
-  leap?.setLoop(THREE.LoopOnce, 1);
-  if (leap) leap.clampWhenFinished = true;
+  for (const name of ['Gallop_Jump', 'Gallop_Jump_InPlace']) {
+    const leap = clips.get(name);
+    leap?.setLoop(THREE.LoopOnce, 1);
+    if (leap) leap.clampWhenFinished = true;
+  }
   let playing = 'Idle_2_HeadLow';
   clips.get(playing)?.play();
   mixer.update(0);
@@ -120,7 +129,7 @@ export function welcomeShiba(
   const dog = groundModel(shiba, true);
   dog.name = 'Apartment Shiba';
   root.add(dog);
-  const brain = new ShibaBehavior(nav, toys.map(toy => toy.ball), water);
+  const brain = new ShibaBehavior(nav, toys.map(toy => toy.ball), water, mountDogJumpControls(ctx));
   const muzzle = shiba.getObjectByName('Head_end');
   const neck = shiba.getObjectByName('Neck1');
   const head = shiba.getObjectByName('Head');
@@ -135,7 +144,8 @@ export function welcomeShiba(
     dog.rotation.y = brain.heading;
     // The head-low idle is the relaxed pose. Eating has the deeper, grounded
     // neck reach needed to actually touch a floor toy or the surface of the water.
-    const animation = ['pickup', 'offer', 'drink', 'eat'].includes(brain.mode) ? 'Eating' : brain.animation;
+    const animation = ['pickup', 'offer', 'drink', 'eat'].includes(brain.mode) ? 'Eating'
+      : brain.mode === 'windowJump' && brain.jumpStyle === 'realistic' ? 'Gallop_Jump_InPlace' : brain.animation;
     if (playing !== animation && clips.has(animation)) {
       clips.get(playing)?.fadeOut(0.22);
       clips.get(animation)!.reset().fadeIn(0.22).play();
@@ -171,7 +181,7 @@ export function welcomeShiba(
     shadow.visible = brain.visible && brain.mode !== 'windowJump';
     shadow.position.set(dog.position.x, dog.position.y > 0.04 ? 0.099 : 0.026, dog.position.z);
     shadow.rotation.z = -dog.rotation.y;
-    dog.userData.behavior = { mode: brain.mode, target: brain.targetKind, animation: playing, headShake: brain.headShake, mouth: mouth.toArray(), water: water.drinkingPosition()?.toArray() ?? null };
+    dog.userData.behavior = { mode: brain.mode, target: brain.targetKind, animation: playing, jumpStyle: brain.jumpStyle, headShake: brain.headShake, mouth: mouth.toArray(), water: water.drinkingPosition()?.toArray() ?? null };
   };
   ctx.onUpdate(update);
   ctx.onDispose(() => {

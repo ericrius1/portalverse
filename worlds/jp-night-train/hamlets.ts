@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, interleavedGradientNoise, normalWorld, positionWorld, screenCoordinate, uniform, uv, varying, wgslFn } from 'three/tsl';
+import { attribute, cameraPosition, interleavedGradientNoise, normalWorld, positionWorld, screenCoordinate, uniform, uv, varying } from 'three/tsl';
+import { trainShader } from './shaderCompat';
 import type { TrainControlsState } from './controls';
 import { GROUND_Y } from './layout';
 import { cottagePaint } from './cottagePaint';
@@ -116,7 +117,7 @@ function cottageShell(roof: typeof roofShapes[number]) {
 
 // Each window is a flat patch on the opaque facade. Intersect the sightline with a
 // recessed box; its back wall, floor, ceiling and side walls shift behind fixed muntins.
-const cottageColor = wgslFn(/* wgsl */ `
+export const COTTAGE_COLOR = /* wgsl */ `
 fn nt_cottage(st: vec2f, normal: vec3f, toEye: vec3f, kind: f32, data: vec2f, windowsAndDepth: vec4f, windowBrightness: vec2f, style: f32, mist: f32, finishes: vec4f) -> vec3f {
   let seed = data.x;
   let columns = windowsAndDepth.x + floor(fract(seed * 47.91) * (windowsAndDepth.y - windowsAndDepth.x + 1.));
@@ -197,7 +198,8 @@ fn nt_cottage(st: vec2f, normal: vec3f, toEye: vec3f, kind: f32, data: vec2f, wi
     }
   }
   return mix(col, vec3f(.0035,.006,.0135), smoothstep(48., 285., length(toEye)) * (.30 + .50 * mist));
-}`, [cottagePaint]) as unknown as NodeCall;
+}`;
+const cottageColor = trainShader(COTTAGE_COLOR, [cottagePaint]) as unknown as NodeCall;
 
 export function createHamlets() {
   const material = new THREE.MeshBasicNodeMaterial();
