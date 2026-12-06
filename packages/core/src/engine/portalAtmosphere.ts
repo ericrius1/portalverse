@@ -1,13 +1,29 @@
 import * as THREE from 'three/webgpu';
-import { abs, cameraPosition, dot, mix, modelPosition, modelWorldMatrix, normalize, smoothstep, vec4 } from 'three/tsl';
+import { abs, cameraPosition, cameraProjectionMatrix, context, dot, mix, modelPosition, modelWorldMatrix, normalize, positionView, smoothstep, varying, vec4 } from 'three/tsl';
 
 /**
  * Use the scene currently drawing the aperture, never the destination's fog.
  * Three supplies its Fog, FogExp2, or fogNode dynamically for each render pass,
  * including nested portals and slots reused after a room change.
  */
-export function createPortalWindowMaterial(): THREE.MeshBasicNodeMaterial {
+export function createPortalWindowMaterial(clipSystem?: THREE.CoordinateSystem): THREE.MeshBasicNodeMaterial {
   const material = new THREE.MeshBasicNodeMaterial();
+  // Clamping each vertex's Z independently bends triangles that straddle the
+  // eye plane. The resulting far-plane cuts punch jagged holes in a side-on
+  // portal. Rasterize a homogeneous near-plane silhouette instead, then write
+  // the actual (clamped) depth per fragment so foreground objects still occlude it.
+  // Keep an explicit varying: TSL's fragment positionView otherwise reconstructs
+  // from our modified clip position, losing the original depth and fog distance.
+  const viewPosition = clipSystem === undefined ? positionView : varying(positionView, 'vPortalUnclippedView');
+  if (clipSystem !== undefined) {
+    const webGPU = clipSystem === THREE.WebGPUCoordinateSystem;
+    const clip = cameraProjectionMatrix.mul(vec4(positionView, 1));
+    material.vertexNode = vec4(clip.xy, webGPU ? 0 : clip.w.negate(), clip.w);
+    const original = cameraProjectionMatrix.mul(vec4(viewPosition, 1));
+    const ndcDepth = original.z.div(original.w);
+    material.depthNode = (webGPU ? ndcDepth : ndcDepth.mul(0.5).add(0.5)).clamp(0, 1);
+    material.contextNode = context({ getViewZ: () => viewPosition.z });
+  }
   material.fog = true;
   material.setupFog = function (builder, outputNode) {
     // NodeManager supplies fogNode at runtime; the installed NodeBuilder types
