@@ -14,6 +14,34 @@ Notable changes and design decisions in **Portalverse**, newest first. Each sect
 - Touch walking should make small-object alignment practical on high-refresh tablets. This changes grounded touch movement across rooms, so it is kept separate from the apartment port for UX review. Keyboard movement is unchanged.
 - Preserve upstream Fly/Land, Rise, Boost, the full flight response and flight boost rim, plus chat/voice/Meta controls. Keep the upstream button IDs and avatar API rather than copying the standalone fork's removal of multiplayer and flight.
 
+## Room effect prewarming and compact doorway warp zones (2026-12-05)
+
+### Added
+
+- Rooms can register representative hidden effects with `ctx.precompile(object)`. Entry waits for their HDR/portal and direct-screen pipelines using the room's actual lighting, while visibility and renderer state are restored before asynchronous compilation yields.
+- Individual portal handles can override the proximity warp radius; existing portals keep the shared default.
+
+### Fixed
+
+- Stop hidden-effect prewarming between passes when a room is discarded or the preview cache is cleared. An in-flight pass may finish, but cancelled work cannot recreate a detached render target or keep compiling obsolete effects.
+- Release registered effect references on room disposal, and size warp-zone debug markers to each portal's configured radius.
+
+### Design and engineering decisions
+
+- These are opt-in prerequisites for the interactive apartment: glass and water should not compile on first interaction, and compact doorways need a smaller warp zone. The implementation reuses the existing serialized avatar/room compiler without changing room events, capture activation, or ownership of effect resources.
+
+## Portal apertures at grazing camera angles (2026-12-05)
+
+### Fixed
+
+- Live portal windows keep their complete silhouette when the aperture crosses the camera near plane. Foreground geometry still occludes the window and the current room's fog retains its original distance.
+
+### Design and engineering decisions
+
+- Rasterize the aperture on the homogeneous near plane and write its original clamped depth per fragment. This replaces the per-vertex depth clamp that bent eye-plane-crossing triangles and produced jagged holes, while preserving organic warping and both WebGPU/WebGL depth conventions.
+- Added an executable browser regression covering grazing angles, both portal sides, foreground occlusion, and linear/exponential fog; it is documented separately from the Node test suite.
+- The browser check awaits renderer teardown between backends and avoids retrying a failed initialization during cleanup, preserving the original failure instead of creating an unhandled rejection.
+
 ## Night Train tree silhouettes on iPad / Safari (2026-12-03)
 
 ### Fixed

@@ -24,6 +24,17 @@ function gates(roomId: string): PortalVisualHandle[] {
 afterAll(() => { for (const handles of roomGates.values()) for (const handle of handles) handle.dispose?.(); });
 
 describe('warp zone', () => {
+  it('limits a compact doorway without changing ordinary portal radii', () => {
+    const compact = { triggerCenter: v(0, 0, 0), warpRadius: .65 };
+    const ordinary = { triggerCenter: v(10, 0, 0) };
+    expect(portalWarp([compact], v(0, 2, 0))).toBe(1);
+    expect(portalWarp([compact], v(0, 0, .325))).toBeCloseTo(warpFalloff(.325, .65));
+    expect(portalWarp([compact], v(0, 0, .8))).toBe(0);
+    expect(portalWarp([compact, ordinary], v(10, 0, 2))).toBeCloseTo(warpFalloff(2));
+    expect(portalWarp([ordinary], v(10, 0, 2), 3)).toBeCloseTo(warpFalloff(2, 3));
+    expect(portalWarp([compact], v(0, 0, .8), 3)).toBe(0);
+  });
+
   it('fades from nothing at the circle to full strength at the centre', () => {
     expect(warpFalloff(0)).toBe(1);
     expect(warpFalloff(WARP_RADIUS)).toBe(0);
