@@ -14,6 +14,7 @@ Notable changes and design decisions in **Portalverse**, newest first. Each sect
 - Add room-scoped walk-through portal entry and grounded interaction hooks. An aimed refrigerator owns E before portal/NPC actions; flight keeps E for descent. Other rooms retain their existing prompts and interactions.
 - Integrate apartment HUD elements with chat/modal/Meta View locks, keep upstream mobile flight/chat/voice controls, and adapt walking-export paths to the compact doorways.
 - Keep model attribution in a small loading-gate `?` panel. Exclude apartment lighting tuning UI and development labs from production, and ignore personal lighting overrides in production.
+- Keep development lighting sliders and their scrollable panel interactive inside the room HUD, while shared input locks disable them; empty space beside the collapsed toggle still passes clicks to the scene.
 
 ### Design and engineering decisions
 

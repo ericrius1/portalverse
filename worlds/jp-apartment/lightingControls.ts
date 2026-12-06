@@ -11,6 +11,7 @@ export function mountLightingControls(): () => void {
   toggle.style.cssText = 'padding:9px 13px;border:1px solid #ffffff30;border-radius:10px;background:#171c28ed;color:inherit;font:inherit;cursor:pointer;';
   toggle.setAttribute('aria-expanded', 'false');
   const panel = document.createElement('div');
+  panel.dataset.roomHudInteractive = '';
   panel.hidden = true;
   panel.style.cssText = 'margin-top:8px;padding:16px;border:1px solid #ffffff30;border-radius:12px;background:#171c28f5;max-height:calc(100dvh - 230px);overflow:auto;';
   const hint = document.createElement('p');

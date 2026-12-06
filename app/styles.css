@@ -4453,9 +4453,11 @@ body.touch-ui-active .npc-prompt {
 
 /* Room-local UI follows the shared HUD and its synchronous input-lock lifecycle. */
 #room-hud { position: fixed; inset: 0; pointer-events: none; }
-#room-hud button { pointer-events: auto; }
+#room-hud button,
+#room-hud [data-room-hud-interactive] { pointer-events: auto; }
 #hud[data-input-locked] #room-hud { visibility: hidden; }
-#hud[data-input-locked] #room-hud button { pointer-events: none; }
+#hud[data-input-locked] #room-hud button,
+#hud[data-input-locked] #room-hud [data-room-hud-interactive] { pointer-events: none; }
 body:has([data-apartment-reticle]) #fps-reticle { display: none; }
 .mobile-controls:not(.input-locked) [data-apartment-place] { pointer-events: auto; }
 .mobile-controls.input-locked [data-apartment-place] { visibility: hidden; pointer-events: none; }

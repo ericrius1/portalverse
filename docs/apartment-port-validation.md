@@ -24,8 +24,14 @@ Headless Chrome on Apple Metal, two independent browser contexts connected to an
 
 Development tools used temporary servers and browser contexts, closed after testing. Browser runs emitted normal pre-gesture audio warnings and the existing missing `/favicon.ico` 404; gameplay assertions passed. Full-app checks are distinct from the standalone backend check's clean console.
 
-## Remaining release acceptance
+## Release review and correction
 
-Keep the PR draft and on `hold` until release review. Real iPad Safari, cold driver-cache first-use timings, mobile preload/reset timing, long repeated eviction/memory traces and visual review of every furnishing remain unverified in this port. Emulated touch viewports do not substitute for device testing. The previous source implementation's evidence is not presented as a new upstream hardware run.
+Gemini Neon independently reviewed `4e862ed` at extra-high effort and reran the full tests, build, serving, WebGPU/WebGL2 and UI lifecycle checks. It found no production or multiplayer blocker, but denied that revision because the development lighting sliders inherited the non-interactive room HUD's pointer behavior.
+
+The correction explicitly marks the lighting panel interactive while preserving shared HUD input locks and click-through space beside its collapsed toggle. A fresh Chrome run verified real drags on all four sliders, no canvas pointer events or pointer lock, reset values, scrolling in a short viewport, modal lock/unlock, and click-through collapsed space. The 1079-test suite and production build passed again; production output still excludes lighting controls and their saved-settings key. This correction was verified by the implementing agent, not a second Neon review.
+
+## Remaining non-blocking acceptance limits
+
+Real iPad Safari, cold driver-cache first-use timings, mobile preload/reset timing, long repeated eviction/memory traces and visual review of every furnishing remain unverified in this port. Emulated touch viewports do not substitute for device testing. The previous source implementation's evidence is not presented as a new upstream hardware run. Neon also noted possible tight spacing between two hints on narrow phones and redundant keyboard guards; neither was classified as a merge blocker.
 
 The upstream Railway deployment credential issue is outside this PR. No workflow, networking protocol, global flight policy, other room gameplay or production deployment was changed.
