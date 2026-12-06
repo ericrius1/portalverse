@@ -294,6 +294,31 @@ describe('room lifecycle across crossings', () => {
     expect(counts).toEqual({ starts: 2, stops: 2 });
   });
 
+  it('routes room actions only to the active, unlocked, walking player', async () => {
+    const action = vi.fn(() => true), later = vi.fn(() => true);
+    const { renderer } = fakeRenderer();
+    const room = await RoomInstance.mount(defineRoom(nextRoomId, { mount(ctx) {
+      ctx.setPortalEntryMode!('walk-through');
+      ctx.onInteract!(action); ctx.onInteract!(later);
+    } }), renderer);
+    const player = { holdPosition: vi.fn(), turnToFace: vi.fn(), grounded: true, flying: false,
+      inputEnabled: true, position: v(1, 0, 2), camera: new THREE.PerspectiveCamera() };
+    expect(room.portalEntryMode).toBe('walk-through');
+    expect(room.interact()).toBe(false);
+    room.activate(() => {}, player);
+    expect(room.interact()).toBe(true);
+    expect(action).toHaveBeenCalledTimes(1); expect(later).not.toHaveBeenCalled();
+    player.flying = true; expect(room.interact()).toBe(false);
+    player.flying = false; player.inputEnabled = false; expect(room.interact()).toBe(false);
+    player.inputEnabled = true; room.deactivate(); expect(room.interact()).toBe(false);
+    expect(action).toHaveBeenCalledTimes(1);
+    room.activate(() => {}, player); expect(room.interact()).toBe(true);
+    room.dispose(); expect(room.interact()).toBe(false);
+    expect(action).toHaveBeenCalledTimes(2);
+    const regular = await RoomInstance.mount(emptyRoom(firstRoomId), renderer);
+    expect(regular.portalEntryMode).toBe('prompt'); regular.dispose();
+  });
+
   it('puts a room you leave back into preview mode and reuses it when you return', async () => {
     const { module, counts, ctx } = trackedRoom();
     const { renderer } = fakeRenderer();

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Vector3, type WebGPURenderer } from 'three/webgpu';
 import { pathCenter, pathWidth } from '../../../../../worlds/jp-jungle-path/path';
 import { pathX, PATH_HALF_WIDTH } from '../../../../../worlds/jp-abyss/path';
+import { GATE_Z as APARTMENT_GATE_Z } from '../../../../../worlds/jp-apartment/navigation';
 import { ENTRANCE_POS } from '../../../../../worlds/eric-palace-lagoon/layout';
 import { pathSurface, PORTAL_THRESHOLD_FRAME } from '../../../../../worlds/eric-palace-lagoon/path/curve';
 import { routeGates } from '../../portal/roomLayout';
@@ -54,11 +55,11 @@ describe('walking circuits', () => {
     }
   });
   it.each([2, 16, maxWalkSpeed])('keeps the replay lead-in inside the opening room at %s m/s', speed => {
-    for (const opening of ['jp-reef', 'jp-warp-jade', 'jp-night-train']) {
+    for (const opening of ['jp-reef', 'jp-warp-jade', 'jp-night-train', 'jp-apartment']) {
       for (const fps of [24, 30, 60] as const) {
         const plan = buildWalkPlan(walkSettings({rooms:[opening,'jp-relay'],speed,fps}));
-        expect(plan.leadFrames).toBeGreaterThanOrEqual(2);
-        expect(plan.totalFrames - plan.leadFrames).toBeGreaterThan(plan.crossings[1]);
+        expect(plan.leadFrames).toBeGreaterThanOrEqual(opening === 'jp-apartment' ? 1 : 2);
+        expect(plan.totalFrames - plan.leadFrames).toBeGreaterThanOrEqual(plan.crossings[1]);
         for (let step = 0; step <= plan.leadFrames; step++) {
           const d = plan.startDistance + (step - plan.leadFrames) * plan.totalDistance / plan.totalFrames;
           const before = sampleRoute(plan,d);
@@ -108,6 +109,20 @@ describe('walking circuits', () => {
       }
     }
   });
+
+  it('crosses the compact apartment doors instead of walking beyond its walls', () => {
+    const settings = walkSettings({ rooms: ['jp-apartment', 'jp-relay'] });
+    const plan = buildWalkPlan(settings);
+    const apartment = plan.segments[0];
+    expect(apartment.points[0]).toMatchObject({ x: 0, y: 0, z: APARTMENT_GATE_Z });
+    expect(apartment.points.at(-1)).toMatchObject({ x: 0, y: 0, z: -APARTMENT_GATE_Z });
+    expect(apartment.length).toBeCloseTo(2 * APARTMENT_GATE_Z);
+    const before = sampleRoute(plan, plan.startDistance + (plan.crossings[0] - 1) * plan.totalDistance / plan.totalFrames);
+    const after = sampleRoute(plan, plan.startDistance + plan.crossings[0] * plan.totalDistance / plan.totalFrames);
+    expect(before.segment.id).toBe('jp-apartment');
+    expect(after.segment.id).toBe('jp-relay');
+  });
+
 
   it('walks the east paving clear of the Ember fountain, fire stands and benches', () => {
     const settings = walkSettings({ rooms: ['jp-reef', 'eric-ember-havens'] });

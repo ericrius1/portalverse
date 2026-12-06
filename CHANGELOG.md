@@ -2,6 +2,27 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+
+## Interactive apartment with player-local physics (2026-12-05)
+
+### Added and changed
+
+- Replace the old loft with `apartment`: a furnished Makiki interior, layered cutaway shell, fitted kitchen, bathroom and bedroom, updated textiles/artwork, and compact walk-through doorways connected to the existing Jade/Relay routes.
+- Add apartment-lazy Rapier physics for household props and fetch toys, material-dependent bounce and window breakage, object-shaped placement previews, stacking/edge falls, radial glass shattering, and smooth Shiba fetch/drinking behavior.
+- Add a hinged refrigerator with movable food, a working tap, spillable water bowl and puddle, and a stove that heats, cooks and burns steak. Cooked steak attracts the dog; charred steak does not.
+- Reset visit state in the retained room on departure, preserving its scene, physics world and prewarmed effects for live portal views and return visits.
+- Add room-scoped walk-through portal entry and grounded interaction hooks. An aimed refrigerator owns E before portal/NPC actions; flight keeps E for descent. Other rooms retain their existing prompts and interactions.
+- Integrate apartment HUD elements with chat/modal/Meta View locks, keep upstream mobile flight/chat/voice controls, and adapt walking-export paths to the compact doorways.
+- Keep model attribution in a small loading-gate `?` panel. Exclude apartment lighting tuning UI and development labs from production, and ignore personal lighting overrides in production.
+- Keep development lighting sliders and their scrollable panel interactive inside the room HUD, while shared input locks disable them; empty space beside the collapsed toggle still passes clicks to the scene.
+
+### Design and engineering decisions
+
+- Furniture play should be independent for each visitor. The apartment never sends or subscribes to room events: remote avatars and chat remain shared, while props, glass, kitchen, water and dog state belong to each local room instance.
+- Keep the validated gameplay modules together rather than migrating historical commits individually. Rapier/WASM loads with the apartment; decorative shards retain their lightweight effect simulation.
+- Leaving means the existing engine's room deactivation, including a chase-camera-only handoff. Reset follows input cleanup and restores the same preview instance instead of replacing it with a temporary snapshot. Genuine eviction still disposes the room.
+- Preserve upstream networking, route topology, flight behavior, and capture lifecycle. `allowFlight: false` remains registry metadata; it does not introduce a new global flight restriction.
+
 ## Precise mobile walking and HTML taps (2026-12-05)
 
 ### Changed

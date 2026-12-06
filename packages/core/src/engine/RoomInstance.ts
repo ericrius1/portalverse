@@ -28,6 +28,8 @@ export class RoomInstance {
   walkBounds: WalkBounds | null = null;
   /** True when the room opted out of automatic entrance/exit route portals. */
   routeGatesDisabled = false;
+  portalEntryMode: 'prompt' | 'walk-through' = 'prompt';
+  private readonly interactions: Array<() => boolean> = [];
   private active = false;
   private player: PlayerView | null = null;
   private enter: (portal: PortalDefinition) => void = noEntry;
@@ -88,6 +90,8 @@ export class RoomInstance {
         get mode() { return room.active ? 'active' : 'preview'; },
         get player() { return room.player; },
         onActivate: fn => room.activation.push(fn),
+        setPortalEntryMode: mode => { room.portalEntryMode = mode; },
+        onInteract: fn => room.interactions.push(fn),
         enterPortal: portal => room.enter(portal),
         addPortal: portal => registerCustom(createArchwayPortal(portal, { passage: true })),
         registerCustomPortal: registerCustom,
@@ -188,6 +192,11 @@ export class RoomInstance {
     }
   }
 
+  interact(): boolean {
+    if (!this.active || !this.player?.inputEnabled || this.player.flying) return false;
+    return this.interactions.some(fn => fn());
+  }
+
   spawn(id?: string): SpawnPoint {
     if (id === 'entrance' || id === 'exit') return this.routeGateSpawns.get(id) ?? threshold(id, 0.5);
     const spawns = this.module.manifest.spawns;
@@ -220,6 +229,7 @@ export class RoomInstance {
     for (const layer of this.layers) layer.dispose();
     this.layers.length = 0;
     this.precompileObjects.length = 0;
+    this.interactions.length = 0;
     this.scene.clear();
   }
 }

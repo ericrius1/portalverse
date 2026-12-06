@@ -65,6 +65,7 @@ describe('room modules', () => {
       const arrival = id === 'eric-palace-lagoon'
         ? { position: [-12.18, 0.02, 60.06], yaw: -0.7191 }
         : id === 'jp-night-train' ? { position: [0, 0, 33.35], yaw: 0 }
+        : id === 'jp-apartment' ? { position: [1.24, 0, 5.78], yaw: .83, pitch: -.115 }
         : ['jp-warp-jade', 'jp-warp-amber', 'jp-warp-violet'].includes(id)
           ? { position: [0, 0, WARP_GATE_RADIUS - 0.5], yaw: 0 }
         : { position: threshold('entrance', 0.5).position, yaw: 0 };

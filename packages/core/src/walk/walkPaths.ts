@@ -3,6 +3,7 @@ import { PATH_FRAMES, PORTAL_THRESHOLD_FRAME } from '../../../../worlds/eric-pal
 import { pathCenter, pathWidth } from '../../../../worlds/jp-jungle-path/path';
 import { pathX, pathY, PATH_HALF_WIDTH } from '../../../../worlds/jp-abyss/path';
 import { ENTRANCE_Z } from '../../../../worlds/jp-night-train/layout';
+import { GATE_Z as APARTMENT_GATE_Z } from '../../../../worlds/jp-apartment/navigation';
 import { ROUTE_LENGTH } from '../portal/roomLayout';
 import type { WalkExportSettings } from './walkSettings';
 
@@ -38,7 +39,7 @@ function makeSegment(id: string, amount: number, start: number): WalkSegment {
     });
     return { id, points, length, start };
   }
-  const gateZ = id === 'jp-night-train' ? ENTRANCE_Z : id.startsWith('jp-warp-') ? 12 : ROUTE_LENGTH / 2;
+  const gateZ = id === 'jp-night-train' ? ENTRANCE_Z : id === 'jp-apartment' ? APARTMENT_GATE_Z : id.startsWith('jp-warp-') ? 12 : ROUTE_LENGTH / 2;
   const samples = Math.ceil(2 * gateZ / .25);
   const points: Point[] = [];
   const abyss = id === 'jp-abyss';

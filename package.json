@@ -22,6 +22,7 @@
     "test:walk-cli": "node --import tsx --test scripts/walk-plan.smoke.test.mjs"
   },
   "dependencies": {
+    "@dimforge/rapier3d": "0.21.0",
     "@ericrius1/cast": "github:ericrius1/weft#dist/cast",
     "@ericrius1/loom": "github:ericrius1/weft#dist/loom",
     "@ericrius1/weft": "git+https://github.com/ericrius1/weft.git#dist/weft",
@@ -46,6 +47,7 @@
     "remotion": "4.0.548",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
+    "vite-plugin-wasm": "3.5.0",
     "vitest": "^3.1.4"
   }
 }
