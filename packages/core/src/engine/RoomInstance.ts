@@ -18,6 +18,7 @@ export class RoomInstance {
   readonly scene = new THREE.Scene();
   readonly portals: PortalVisualHandle[] = [];
   readonly platforms: PlatformCollider[] = [];
+  readonly precompileObjects: THREE.Object3D[] = [];
   terrainHeight: TerrainHeight | null = null;
   /** Set when the room lets players fall; null keeps a floor everywhere. */
   falling: FallSettings | null = null;
@@ -99,6 +100,7 @@ export class RoomInstance {
         setCollider: collider => { room.collider = collider; },
         setWalkBounds: bounds => { room.walkBounds = { ...bounds }; },
         breathe,
+        precompile: object => room.precompileObjects.push(object),
         configureSpawn: spawn => { room.spawnOverride = spawn; },
         sendRoomEvent: data => roomEvents.send(module.manifest.id, data),
         onRoomEvent: fn => { room.cleanups.push(roomEvents.on(module.manifest.id, fn)); },
@@ -217,6 +219,7 @@ export class RoomInstance {
     for (const portal of this.portals) portal.dispose?.();
     for (const layer of this.layers) layer.dispose();
     this.layers.length = 0;
+    this.precompileObjects.length = 0;
     this.scene.clear();
   }
 }

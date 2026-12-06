@@ -2,6 +2,22 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Room effect prewarming and compact doorway warp zones (2026-12-05)
+
+### Added
+
+- Rooms can register representative hidden effects with `ctx.precompile(object)`. Entry waits for their HDR/portal and direct-screen pipelines using the room's actual lighting, while visibility and renderer state are restored before asynchronous compilation yields.
+- Individual portal handles can override the proximity warp radius; existing portals keep the shared default.
+
+### Fixed
+
+- Stop hidden-effect prewarming between passes when a room is discarded or the preview cache is cleared. An in-flight pass may finish, but cancelled work cannot recreate a detached render target or keep compiling obsolete effects.
+- Release registered effect references on room disposal, and size warp-zone debug markers to each portal's configured radius.
+
+### Design and engineering decisions
+
+- These are opt-in prerequisites for the interactive apartment: glass and water should not compile on first interaction, and compact doorways need a smaller warp zone. The implementation reuses the existing serialized avatar/room compiler without changing room events, capture activation, or ownership of effect resources.
+
 ## Portal apertures at grazing camera angles (2026-12-05)
 
 ### Fixed

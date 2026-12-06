@@ -328,6 +328,8 @@ export interface PortalVisualHandle {
   aperture: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
   /** World-space center used for proximity triggering. */
   triggerCenter: THREE.Vector3;
+  /** Override the proximity warp radius for compact doorways; defaults to the shared radius. */
+  warpRadius?: number;
   triggerRadius: number;
   /** Optional vertical cylinder bounds [minY, maxY] for tall custom portals. */
   triggerYRange?: [number, number];
@@ -520,6 +522,10 @@ export interface WorldContext {
    * Also exported as `breathe` from `rooms/kit` for code outside `mount`.
    */
   breathe: () => Promise<void>;
+  /** Precompile an initially hidden effect with this room's lights before entry.
+   * Register a root with visible children matching the actual mesh/instance layouts.
+   * The root keeps its visibility; the room retains ownership and disposal. */
+  precompile?: (object: THREE.Object3D) => void;
   /**
    * Share something small with everyone else in this room (JSON, at most 4 KB): a sculpture raised, a door opened.
    * Returns false when it can't be sent (offline, too big). It isn't echoed back to you.

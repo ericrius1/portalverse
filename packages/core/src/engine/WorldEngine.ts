@@ -1018,6 +1018,9 @@ export class WorldEngine {
       const floorY = handle.portal.position[1];
       zone.position.set(handle.triggerCenter.x, floorY, handle.triggerCenter.z);
       zone.children[0].position.y = handle.triggerCenter.y - floorY;
+      const radius = handle.warpRadius ?? WARP_RADIUS;
+      const scale = Number.isFinite(radius) ? Math.max(0, radius) / WARP_RADIUS : 0;
+      for (const marker of zone.children) marker.scale.setScalar(scale);
     });
   }
 
