@@ -655,7 +655,7 @@ export class PortalPreviews {
       else break;
     }
     if (!current()) return;
-    const work = this.compileScene(room);
+    const work = this.compileScene(room, current);
     this.compiling = work.catch(() => {});
     try {
       await work;
@@ -664,7 +664,7 @@ export class PortalPreviews {
     }
   }
 
-  private async compileScene(room: RoomInstance): Promise<void> {
+  private async compileScene(room: RoomInstance, current: () => boolean): Promise<void> {
     this.applySnapshotsToRoom(room);
     // Compile everything, not just what one camera happens to see.
     const culled: THREE.Object3D[] = [];
@@ -692,7 +692,11 @@ export class PortalPreviews {
     // Prepare hidden interaction effects under the existing serial compile lock.
     // Both portal/HDR targets and low-profile direct screen rendering need pipelines.
     for (const object of room.precompileObjects) {
+      // clear()/discard() can invalidate this room during any compilation await.
+      // Finish only the in-flight pass; never recreate a detached compile target.
+      if (!current()) return;
       await this.compileObjectNow(object, room.scene, true);
+      if (!current()) return;
       await this.compileObjectNow(object, room.scene, false);
     }
   }

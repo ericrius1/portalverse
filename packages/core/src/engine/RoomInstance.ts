@@ -219,6 +219,7 @@ export class RoomInstance {
     for (const portal of this.portals) portal.dispose?.();
     for (const layer of this.layers) layer.dispose();
     this.layers.length = 0;
+    this.precompileObjects.length = 0;
     this.scene.clear();
   }
 }

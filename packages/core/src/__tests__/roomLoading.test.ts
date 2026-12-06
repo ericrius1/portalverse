@@ -106,6 +106,60 @@ describe('preparing a room as it loads', () => {
     previews.clear();
   });
 
+  it.each([
+    ['clear', 1], ['clear', 2], ['clear', 3],
+    ['discard', 1], ['discard', 2], ['discard', 3],
+  ] as const)('stops hidden-effect passes after %s during compile %s', async (cancel, pausedCall) => {
+    const fake = fakeRenderer(), compiling = gate(), disposed = vi.fn();
+    const effect = new THREE.Group(), mesh = new THREE.Mesh(), laterEffect = new THREE.Group();
+    effect.visible = laterEffect.visible = false;
+    effect.add(mesh);
+    const module = defineRoom(at(1), { mount: ctx => {
+      ctx.precompile!(effect); ctx.precompile!(laterEffect); ctx.onDispose(disposed);
+    } });
+    const targets = new Map<THREE.RenderTarget, ReturnType<typeof vi.fn>>();
+    fake.compileAsync.mockImplementation(() => {
+      const target = fake.target();
+      if (target && !targets.has(target)) {
+        const onDispose = vi.fn();
+        targets.set(target, onDispose);
+        target.addEventListener('dispose', onDispose);
+      }
+      return fake.compileAsync.mock.calls.length === pausedCall ? compiling.closed : Promise.resolve();
+    });
+    const previews = new PortalPreviews(fake.renderer, id => Promise.resolve(id === at(1) ? module : emptyRoom(id)), { idle: now });
+    const ready = previews.prepare(at(1))!;
+    await flush();
+    expect(fake.compileAsync).toHaveBeenCalledTimes(pausedCall);
+    let replacement: RoomInstance | undefined;
+    let cleared: Promise<void> | undefined;
+    if (cancel === 'clear') cleared = previews.clear();
+    else {
+      replacement = await RoomInstance.mount(emptyRoom(at(1)), fake.renderer);
+      previews.retain(at(1), replacement); // Discards the obsolete load without clearing the cache.
+    }
+    expect(disposed).not.toHaveBeenCalled();
+    for (const onDispose of targets.values()) expect(onDispose).not.toHaveBeenCalled();
+    compiling.open();
+    const obsolete = await ready;
+    await cleared;
+    await flush();
+    expect(fake.compileAsync).toHaveBeenCalledTimes(pausedCall);
+    expect(targets.size).toBe(1);
+    expect(disposed).toHaveBeenCalledTimes(1);
+    expect(obsolete.precompileObjects).toHaveLength(0);
+    expect(effect.visible).toBe(false);
+    expect(mesh.frustumCulled).toBe(true);
+    expect(fake.target()).toBeNull();
+    expect(fake.renders).toHaveLength(0);
+    expect(previews.hasReady(at(1))).toBe(!!replacement);
+    if (cancel === 'clear') for (const onDispose of targets.values()) expect(onDispose).toHaveBeenCalledTimes(1);
+    // Cancellation releases the compiler so another destination can become ready.
+    expect(await previews.travelTo(at(2))).toBeInstanceOf(RoomInstance);
+    await previews.clear();
+    for (const onDispose of targets.values()) expect(onDispose).toHaveBeenCalledTimes(1);
+  });
+
   // three.js yields during a precompile and, each time, leaves the renderer on the compile's target.
   it('puts the render target back after a precompile that yields', async () => {
     const fake = fakeRenderer();
