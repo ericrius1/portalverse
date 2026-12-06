@@ -1076,6 +1076,7 @@ async function boot(): Promise<void> {
       roomInputCaptured ||
       dialogueUi.isOpen() ||
       chatUi.isFocused();
+    hudEl.toggleAttribute('data-input-locked', uiLocked || engine.hasFallen);
     engine.setInputLocked(uiLocked);
     mobileControls?.setInputLocked(uiLocked || engine.hasFallen);
   }

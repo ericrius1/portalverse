@@ -299,6 +299,7 @@ export class WorldEngine {
       position: this.avatar.position, camera: this.camera,
       turnToFace: target => this.avatar.turnToFace(target),
       holdPosition: this.avatar.holdPosition.bind(this.avatar),
+      get flying() { return engine.avatar.isFlying; },
       get grounded() { return engine.avatar.getMotionState().grounded; },
       get inputEnabled() { return !engine.driver && !engine.inputLocked && !engine.fallen && !engine.transitPortal; },
     };
@@ -534,7 +535,7 @@ export class WorldEngine {
 
   /** Enter the currently highlighted nearby portal (used by mobile tap prompt & E key). */
   triggerNearestPortal(): boolean {
-    if (this.inputLocked || this.fallen || this.avatar.isFlying || !this.nearestPortal) return false;
+    if (this.inputLocked || this.fallen || this.avatar.isFlying || this.room?.portalEntryMode === 'walk-through' || !this.nearestPortal) return false;
     this.requestPortalEntry(this.nearestPortal.portal);
     return true;
   }
@@ -1251,7 +1252,7 @@ export class WorldEngine {
     }
 
     const promptCandidate =
-      !this.avatar.isFlying && closest && closestDist < closest.triggerRadius + 4.2 ? closest : null;
+      this.room?.portalEntryMode !== 'walk-through' && !this.avatar.isFlying && closest && closestDist < closest.triggerRadius + 4.2 ? closest : null;
     if (promptCandidate !== this.nearestPortal) {
       this.nearestPortal = promptCandidate;
       this.callbacks.onPortalProximity?.(promptCandidate?.portal ?? null);
@@ -1373,11 +1374,14 @@ export class WorldEngine {
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    if (this.inputLocked) return;
+    if (this.inputLocked || this.fallen || this.driver || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
     // While flying, E descends and lands (matching Earth repo); fly directly through portals instead.
-    if (e.code === 'KeyE' && !this.avatar.isFlying) {
-      if (this.nearestPortal) {
-        this.requestPortalEntry(this.nearestPortal.portal);
+    if (e.code === 'KeyE' && !this.avatar.isFlying && !e.repeat) {
+      if (this.room?.interact()) {
+        e.preventDefault();
+      } else if (this.nearestPortal && this.room?.portalEntryMode !== 'walk-through') {
+        this.triggerNearestPortal();
       } else if (!e.repeat && this.npcs.getNearestNpc()) {
         this.triggerNearestNpc();
       }

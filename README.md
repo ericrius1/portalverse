@@ -83,7 +83,7 @@ The default route contains **19 polished rooms plus 3 warp rooms** (22 unique lo
 | --- | --- | --- |
 | Coral Reef Walk | JP | A sea-floor path through coral, fish schools and drifting jellyfish. |
 | Jungle Path | JP | A winding dirt path between layered leaf walls and peripheral yellow eyes. |
-| Apartment | JP | A warm loft above the night city with a following shiba. |
+| apartment | JP | A Makiki apartment with local physics, a working kitchen, breakable windows and a playful Shiba. |
 | Relay | JP | Ranks of rack cages over a black mirror floor, with orange glyphs chasing their LED rims. |
 | Abyss | JP | Ancient floating stones over a chasm of fog and glowing spires. |
 | Visage | JP | Colossal weathered faces, black mirrored eyes and crimson pools. |
@@ -112,7 +112,7 @@ flowchart LR
   violet(("Violet warp"))
   reef["Coral Reef Walk"]
   jungle["Jungle Path"]
-  apartment["Apartment"]
+  apartment["apartment"]
   relay["Relay"]
   abyss["Abyss"]
   visage["Visage"]
@@ -168,7 +168,7 @@ flowchart LR
 
 | Warp room | Entrance ↔ exit axis | West ↔ east axis |
 | --- | --- | --- |
-| Jade | Abyss ↔ Visage | Jungle Path ↔ Apartment |
+| Jade | Abyss ↔ Visage | Jungle Path ↔ apartment |
 | Amber | Redwood Grove ↔ The Singing Dunes | Palace Lagoon ↔ Laser Forcefield Arena |
 | Violet | Starlight Pavilion ↔ Resonance Hall | Honey in da Hood ↔ Sector 9 Rain Corner |
 
@@ -179,7 +179,7 @@ flowchart LR
 For example, from Coral Reef Walk, the forward tour is:
 
 ```text
-Reef → Jungle → Jade (west→east) → Apartment → Relay → Abyss
+Reef → Jungle → Jade (west→east) → apartment → Relay → Abyss
      → Jade (entrance→exit) → Visage → Palace → Amber (west→east)
      → Laser → Alpine → Redwood Grove → Amber (entrance→exit)
      → Singing Dunes → Ember Havens → Honey → Violet (west→east) → Sector 9

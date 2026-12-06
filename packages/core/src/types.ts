@@ -411,6 +411,8 @@ export interface PlayerView {
   readonly grounded: boolean;
   /** Whether gameplay can currently receive player input. */
   readonly inputEnabled: boolean;
+  /** E is reserved for descent while flying; room pointer interactions remain available. */
+  readonly flying?: boolean;
   /** Briefly turn toward a room-space point. Manual look can interrupt the turn. */
   turnToFace(target: THREE.Vector3): void;
   /** Hold the avatar at a room-space spot while the room drives the camera. Look deltas are radians.
@@ -494,6 +496,10 @@ export interface WorldContext {
    * back to being a preview (rooms you just left stay mounted for instant return).
    */
   onActivate: (fn: () => void | (() => void)) => void;
+  /** Opt out of E/tap portal entry in this room; physical crossing remains active. */
+  setPortalEntryMode?: (mode: 'prompt' | 'walk-through') => void;
+  /** Handle E while not flying before portal/NPC actions. Return true only when consumed. */
+  onInteract?: (fn: () => boolean) => void;
   scene: THREE.Scene;
   renderer: THREE.WebGPURenderer;
   /** The WebGPU device the engine and every room share; null where only WebGL is available. */

@@ -185,6 +185,9 @@ importers:
 
   .:
     dependencies:
+      '@dimforge/rapier3d':
+        specifier: 0.21.0
+        version: 0.21.0
       '@ericrius1/cast':
         specifier: github:ericrius1/weft#dist/cast
         version: https://codeload.github.com/ericrius1/weft/tar.gz/f7adb28ab2f00911a7110e6c9cdab808ba865391
@@ -252,6 +255,9 @@ importers:
       vite:
         specifier: ^6.3.5
         version: 6.4.6(@types/node@22.20.5)(terser@5.51.4)(tsx@4.23.15)
+      vite-plugin-wasm:
+        specifier: 3.5.0
+        version: 3.5.0(vite@6.4.6(@types/node@22.20.5)(terser@5.51.4)(tsx@4.23.15))
       vitest:
         specifier: ^3.1.4
         version: 3.2.7(@types/node@22.20.5)(supports-color@8.1.1)(terser@5.51.4)(tsx@4.23.15)
@@ -336,6 +342,9 @@ packages:
 
   '@dimforge/rapier3d-compat@0.12.0':
     resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
+
+  '@dimforge/rapier3d@0.21.0':
+    resolution: {integrity: sha512-wpyT3jc6otNV5LPTomj7A85VTI2QKZl/vCnhFwuOSMWoopZqxCgWLt/jCQUUugcIQmLI/pD5aAuswtUc5owo+w==}
 
   '@emnapi/core@1.11.3':
     resolution: {integrity: sha512-zLpS5asjEb7lq8jYLq37N6XKaE41DIexlY1rF/z4/tIl3wo13Sqm28fRyfIsKZD+NZ8mM5RoKkpW/rBcuoSZSg==}
@@ -2609,6 +2618,11 @@ packages:
     engines: {node: ^18.0.0 || ^20.0.0 || >=22.0.0}
     hasBin: true
 
+  vite-plugin-wasm@3.5.0:
+    resolution: {integrity: sha512-X5VWgCnqiQEGb+omhlBVsvTfxikKtoOgAzQ95+BZ8gQ+VfMHIjSHr0wyvXFQCa0eKQ0fKyaL0kWcEnYqBac4lQ==}
+    peerDependencies:
+      vite: ^2 || ^3 || ^4 || ^5 || ^6 || ^7
+
   vite@6.4.6:
     resolution: {integrity: sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A==}
     engines: {node: ^18.0.0 || ^20.0.0 || >=22.0.0}
@@ -2879,6 +2893,8 @@ snapshots:
       '@babel/helper-validator-identifier': 7.29.17
 
   '@dimforge/rapier3d-compat@0.12.0': {}
+
+  '@dimforge/rapier3d@0.21.0': {}
 
   '@emnapi/core@1.11.3':
     dependencies:
@@ -4984,6 +5000,10 @@ snapshots:
       - terser
       - tsx
       - yaml
+
+  vite-plugin-wasm@3.5.0(vite@6.4.6(@types/node@22.20.5)(terser@5.51.4)(tsx@4.23.15)):
+    dependencies:
+      vite: 6.4.6(@types/node@22.20.5)(terser@5.51.4)(tsx@4.23.15)
 
   vite@6.4.6(@types/node@22.20.5)(terser@5.51.4)(tsx@4.23.15):
     dependencies:

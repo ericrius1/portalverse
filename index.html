@@ -64,6 +64,16 @@
         <span class="gate-phase-text" id="loading-phase-text">INITIALIZING WEBGPU</span>
       </button>
 
+      <details class="gate-credits">
+        <summary aria-label="Model credits" title="Model credits">?</summary>
+        <section class="gate-credits-panel" aria-label="Model credits">
+          <h2>Model credits</h2>
+          <p>Bone by <a href="https://poly.pizza/m/fNEj4sHr1zk" target="_blank" rel="noopener noreferrer">Poly by Google</a> [CC-BY] via Poly Pizza.</p>
+          <p>Steak by <a href="https://poly.pizza/m/abCzZiCgB0" target="_blank" rel="noopener noreferrer">Quaternius</a> (CC0) via Poly Pizza.</p>
+          <p class="gate-credits-note">Models resized and reoriented for the apartment.</p>
+        </section>
+      </details>
+
       <div class="gate-footer" id="gate-footer">
         <div class="gate-choice-row" id="gate-choice-row">
           <button type="button" class="gate-choice-btn gate-choice-tutorial" id="btn-gate-tutorial" disabled>
@@ -121,6 +131,7 @@
 
     <!-- HUD -->
     <div id="hud">
+      <div id="room-hud" aria-label="Room interactions"></div>
       <header class="hud-top">
         <div class="hud-top-left">
           <div class="world-badge glass">

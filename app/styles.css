@@ -4400,3 +4400,68 @@ body.touch-ui-active .npc-prompt {
     display: none;
   }
 }
+
+.gate-credits {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 5;
+  font-family: var(--font);
+}
+
+.gate-credits > summary {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #94a3b855;
+  border-radius: 50%;
+  background: #18202ddd;
+  color: #dce6f7;
+  font-size: 17px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.gate-credits > summary::-webkit-details-marker { display: none; }
+.gate-credits > summary:hover { background: #263348; }
+.gate-credits > summary:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
+
+.gate-credits-panel {
+  position: absolute;
+  right: 0;
+  bottom: 48px;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 28px - env(safe-area-inset-right)));
+  max-height: 55dvh;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid #94a3b844;
+  border-radius: 14px;
+  background: #111923;
+  box-shadow: 0 10px 36px #0007;
+  font-size: 13px;
+  line-height: 1.55;
+  user-select: text;
+}
+
+.gate-credits-panel h2 { margin: 0 0 12px; font-size: 15px; }
+.gate-credits-panel p { margin: 10px 0 0; }
+.gate-credits-panel a { color: #a4d9f5; }
+.gate-credits-note { color: #94a3b8; font-size: 12px; }
+.loading-gate.exiting .gate-credits { visibility: hidden; }
+
+/* Room-local UI follows the shared HUD and its synchronous input-lock lifecycle. */
+#room-hud { position: fixed; inset: 0; pointer-events: none; }
+#room-hud button { pointer-events: auto; }
+#hud[data-input-locked] #room-hud { visibility: hidden; }
+#hud[data-input-locked] #room-hud button { pointer-events: none; }
+body:has([data-apartment-reticle]) #fps-reticle { display: none; }
+.mobile-controls:not(.input-locked) [data-apartment-place] { pointer-events: auto; }
+.mobile-controls.input-locked [data-apartment-place] { visibility: hidden; pointer-events: none; }
+/* Reserve the credits corner on narrow loading screens with the upstream entry choices. */
+.gate-footer { padding-bottom: 48px; }
+
+[data-fridge-hint] { bottom: 118px; }
+/* The phone action rows occupy the lower middle; keep the fixture hint above them. */
+.touch-ui-active [data-fridge-hint] { top: calc(50% + 64px); bottom: auto; }

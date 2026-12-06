@@ -91,17 +91,18 @@
     },
     {
       "id": "jp-apartment",
-      "name": "Apartment",
+      "name": "apartment",
       "owner": "jpwhitaker",
       "author": "JP (jpwhitaker)",
-      "description": "An open-plan loft above the night city, with warm lamps, a kitchen island and a shiba who follows you around.",
+      "description": "A Makiki apartment at dusk with throwable household objects, a working kitchen, breakable windows and a playful Shiba. Each visitor has their own local environment.",
       "accentColor": "#f4a259",
       "kind": "local",
-      "allowFlight": true,
+      "allowFlight": false,
       "spawns": {
         "default": {
-          "position": [0, 0, 35.75],
-          "yaw": 0
+          "position": [1.24, 0, 5.78],
+          "yaw": 0.83,
+          "pitch": -0.115
         }
       }
     },
@@ -176,7 +177,7 @@
         },
         {
           "id": "east",
-          "label": "Apartment",
+          "label": "apartment",
           "subtitle": "Continue the circuit",
           "position": [12, 0, 0],
           "yaw": -1.5707963267948966,
