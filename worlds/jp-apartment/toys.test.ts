@@ -2,7 +2,7 @@ import './physicsTestSetup';
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three/webgpu';
 import { ApartmentWindows } from './windows';
-import { FetchBall } from './ballPhysics';
+import { FetchBall, sweepBall } from './ballPhysics';
 import { ApartmentNavigation, HALF_WIDTH } from './navigation';
 import { ShibaBehavior } from './shibaBehavior';
 
@@ -55,7 +55,7 @@ describe('different toys at apartment windows', () => {
 });
 
 describe('Shiba with multiple objects', () => {
-  it.each(['wall', 'counter', 'late counter'] as const)('abandons a window leap obstructed by a %s instead of jumping through it', obstruction => {
+  it.each(['wall', 'counter', 'late counter'] as const)('respects a %s when planning or rechecking a window leap', obstruction => {
     const nav = new ApartmentNavigation(), windows = new ApartmentWindows();
     const pane = windows.panes.find(p => p.side === 1 && p.bottom < 1 && p.z0 < 3.3 && p.z1 > 3.3)!;
     windows.impact(pane.box, 'bone', new Vector3(8, 0, 0));
@@ -68,9 +68,22 @@ describe('Shiba with multiple objects', () => {
     dog.update(1 / 60, visitor);
     if (obstruction === 'late counter') { expect(dog.mode).toBe('windowApproach'); block(); }
     const modes = new Set([dog.mode]);
-    for (let i = 0; i < 900; i++) { dog.update(1 / 60, visitor); modes.add(dog.mode); }
-    expect(modes.has('windowJump')).toBe(false); expect(modes.has('giveUp')).toBe(true);
-    expect(dog.visible).toBe(true); expect(steak.fetchRequested).toBe(false);
+    for (let i = 0; i < 900; i++) {
+      const previous = dog.position.clone().add(new Vector3(0, .31, 0));
+      dog.update(1 / 60, visitor); modes.add(dog.mode);
+      if (dog.mode === 'windowJump') {
+        const next = dog.position.clone().add(new Vector3(0, .31, 0));
+        expect(sweepBall(previous, next.sub(previous), nav.collisionBoxes, .24)).toBeNull();
+      }
+    }
+    if (obstruction === 'counter') {
+      // A safe alternate takeoff can now clear this low obstacle instead of
+      // treating every occupied fixed launch spot as an impossible window.
+      expect(modes.has('windowJump')).toBe(true); expect(dog.visible).toBe(false);
+    } else {
+      expect(modes.has('windowJump')).toBe(false); expect(modes.has('giveUp')).toBe(true);
+      expect(dog.visible).toBe(true); expect(steak.fetchRequested).toBe(false);
+    }
   });
 
   it.each(['bone', 'steak'] as const)('fetches a bone but consumes a steak', kind => {

@@ -2,6 +2,20 @@
 
 Notable changes and design decisions in **Portalverse**, newest first. Each section names the commit(s) it shipped in and the *why* behind each decision so contributors and their agents stay in sync across sessions.
 
+## Shiba window jumps and Night Train WebGL2 compatibility (2026-12-06)
+
+### Fixed and changed
+
+- Let the apartment dog find clear takeoffs around furniture, including the window behind the living-room armchair and the middle dining-room pane. Validate the full jump arc and reject unreachable takeoffs across solid walls.
+- Add an apartment-only `Dog window jump` preference to Controls: `Realistic` is the default; `Comical (original)` retains the high leap. Save the choice on this device and remove the control when leaving the room.
+- Remove duplicated root translation from the realistic jump animation, including its sibling IK targets, so the animation and ballistic arc do not lift the dog twice.
+- Fix Night Train's WebGL2 shader compilation: provide generated GLSL equivalents of its native WGSL lighting, haze, ground, sky, book and cottage shaders, including combined texture/sampler bindings.
+
+### Design and engineering decisions
+
+- Bring over the tested JP apartment improvements without changing shared movement, multiplayer state, route topology, or the room preload window.
+- Keep WGSL as the shader source of truth and retain the existing WebGPU path. Naga translates it ahead of time through `pnpm run generate:night-train-glsl`; the translator is a pinned development dependency and never downloads or runs in the browser. A source-hash regression test catches stale translations.
+
 
 ## Interactive apartment with player-local physics (2026-12-05)
 

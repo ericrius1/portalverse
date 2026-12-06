@@ -9,11 +9,12 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, abs, atan, cos, cross, dFdx, dFdy, dot, exp, float, hash, length, max, mix, mx_noise_float,
-  normalize, positionLocal, pow, select, sign, sin, smoothstep, sqrt, texture, uint, vec2, vec3, wgslFn,
+  normalize, positionLocal, pow, select, sign, sin, smoothstep, sqrt, texture, uint, vec2, vec3,
 } from 'three/tsl';
 import { RIDGE_ANG_H, RIDGE_WRAPS } from './forest';
 import { cottagePaint } from './cottagePaint';
 import type { NodeCall } from './shaders';
+import { trainShader } from './shaderCompat';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL node builders mirror warpVariants/claude/deepSky.ts. */
 type N = any;
@@ -94,7 +95,7 @@ function farGalaxies(dir: N, pixel: N): N {
 
 // Miniature painted cottages follow the same angular height field as the distant hill.
 // Lay each village out in a sector of the panorama, leaving open hillside between villages.
-const ridgeVillage = wgslFn(/* wgsl */ `
+export const RIDGE_VILLAGE = /* wgsl */ `
 fn nt_ridge_village(az: f32, aboveRidge: f32, pixel: f32, landscape: vec3f, haze: vec3f, settings: vec4f, placement: vec4f, facades: vec4f, finishes: vec4f, windowBrightness: vec2f) -> vec3f {
   if (settings.y < .5 || aboveRidge < -.10 || aboveRidge > .028) { return landscape; }
   let tau = 6.2831853;
@@ -178,7 +179,8 @@ fn nt_ridge_village(az: f32, aboveRidge: f32, pixel: f32, landscape: vec3f, haze
     result = mix(result, mix(color, haze, mix(.54,.42,row)), silhouette);
   }
   return result;
-}`, [cottagePaint]) as unknown as NodeCall;
+}`;
+const ridgeVillage = trainShader(RIDGE_VILLAGE, [cottagePaint]) as unknown as NodeCall;
 
 export interface NightSkyUniforms {
   /** World valley heading (radians) — rotates the starfield, moon, and distant forested ridge as the train turns. */

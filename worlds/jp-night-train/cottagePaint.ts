@@ -9,7 +9,7 @@ function swatches(hexColors: string[]) {
   }).join(', ');
 }
 
-export const cottagePaint = wgsl(`
+export const COTTAGE_PAINT = `
 fn nt_finish(seed: f32, bounds: vec2f, roof: bool) -> vec3f {
   let siding = array<vec3f, 3>(${swatches(['#e1d5b9', '#ada9a0', '#967e66'])});
   let roofing = array<vec3f, 3>(${swatches(['#777777', '#846f59', '#ac9b7d'])});
@@ -18,4 +18,5 @@ fn nt_finish(seed: f32, bounds: vec2f, roof: bool) -> vec3f {
   let lightness = mix(bounds.x, bounds.y, fract(id * 57.13 + .37));
   let paint = select(siding[family], roofing[family], roof);
   return paint * (.008 + .31 * lightness * lightness) * vec3f(.86, .91, 1.);
-}`);
+}`;
+export const cottagePaint = wgsl(COTTAGE_PAINT);

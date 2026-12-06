@@ -1,5 +1,5 @@
 /**
- * night-train's light, in WGSL, wired into Three.js node materials with `wgslFn`.
+ * night-train's light, authored in WGSL with generated GLSL for the WebGL2 backend.
  *
  *   nt_moonWindowVis       how much directional moonlight reaches a point inside the cars through both faces of the
  *                          side wall (the 14 cm reveal naturally narrows & clips beams as the train curves)
@@ -11,7 +11,8 @@
  *                          illuminated volume with interleaved-gradient jitter, testing window apertures and passing
  *                          foliage shadows at each sample so tree trunks & branches slice crisp moving bars through the air
  */
-import { wgsl, wgslFn, type vec3 } from 'three/tsl';
+import { wgsl, type vec3 } from 'three/tsl';
+import { trainShader } from './shaderCompat';
 import { BAY, BAYS, BELLOWS, BODY, CAR_LEN, CAR_PITCH, DOOR, END_T, END_Z, ETCHED, GANGWAY, GROUND_Y, LIGHT_BOUNDARY_PAD, PLATFORM, WINDOW } from './layout';
 import { FOREST_LAYERS } from './forest';
 
@@ -526,12 +527,13 @@ fn nt_surface(p: vec3f, nIn: vec3f, cam: vec3f, q: vec3f, matId: f32, moon: vec4
 }
 `;
 // Textured props use the same lighting function as the carriage mesh.
-export const bookLightFn = wgslFn(`
+const BOOK_LIGHT = `
 fn nt_bookLight(p: vec3f, n: vec3f, v: vec3f, alb: vec3f, foil: f32, moon: vec4f, misc: vec4f, warmCol: vec3f, travelLayers: vec4f, layerX: vec2f, forestTex: texture_2d<f32>, forestSmp: sampler) -> vec3f {
   return nt_lit(p, n, v, alb, mix(vec3f(0.025), vec3f(0.95, 0.73, 0.32), foil), mix(28.0, 85.0, foil), moon, misc, warmCol, travelLayers, layerX, forestTex, forestSmp);
 }
-`, [helpers]);
-export const surfaceFn = wgslFn(SURFACE, [helpers]);
+`;
+export const bookLightFn = trainShader(BOOK_LIGHT, [helpers]);
+export const surfaceFn = trainShader(SURFACE, [helpers]);
 
 /**
  * The volumetric moon shafts: ro the eye, pw where the view ray leaves this car's haze box (back face), tScene the
@@ -590,7 +592,7 @@ fn nt_volume(ro: vec3f, pw: vec3f, tScene: f32, px: vec2f, moon: vec4f, q: vec4f
   return NT_MOON * moon.w * phase * acc * q.z;
 }
 `;
-export const volumeFn = wgslFn(VOLUME, [helpers]);
+export const volumeFn = trainShader(VOLUME, [helpers]);
 
 /**
  * The moonlit night ground under and beside the line: curves ballast, sleepers, and steel rails along the exact same
@@ -665,7 +667,7 @@ fn nt_ground(p: vec3f, cam: vec3f, moon: vec4f, travel: f32, trackCurve: vec2f, 
 }
 `;
 const groundHelper = wgsl(GROUND);
-export const groundFn = wgslFn(GROUND, [helpers]);
+export const groundFn = trainShader(GROUND, [helpers]);
 
 /**
  * Exact shadowed ground color matching `nt_ground(..., treeVis = 0)` so direct mip-blurred tree shadow cutouts blend
@@ -676,7 +678,7 @@ fn nt_groundShadow(p: vec3f, cam: vec3f, travel: f32, trackCurve: vec2f, terrain
   return nt_ground(p, cam, vec4f(0.0), travel, trackCurve, terrainOpt, warmCol, 0.0);
 }
 `;
-export const groundShadowFn = wgslFn(GROUND_SHADOW, [helpers, groundHelper]);
+export const groundShadowFn = trainShader(GROUND_SHADOW, [helpers, groundHelper]);
 
 /** the sky: a deep moonlit indigo night, stars, a luminous full moon at live `moonSky`, and dark valley ridges */
 const SKY = /* wgsl */ `
@@ -708,7 +710,7 @@ fn nt_sky(dIn: vec3f, t: f32, moonSky: vec3f) -> vec3f {
   return col;
 }
 `;
-export const skyFn = wgslFn(SKY, [helpers]);
+export const skyFn = trainShader(SKY, [helpers]);
 
 /** Emissive glass shade / lantern glow with exact per-fixture independent flicker matching nt_lit. */
 const SHADE_EMIT = /* wgsl */ `
@@ -718,7 +720,7 @@ fn nt_shadeEmit(p: vec3f, gain: f32, warmCol: vec3f, misc: vec4f) -> vec3f {
   return warmCol * gain * misc.y * flk;
 }
 `;
-export const shadeEmitFn = wgslFn(SHADE_EMIT, [helpers]);
+export const shadeEmitFn = trainShader(SHADE_EMIT, [helpers]);
 
 /** Per-pendant billboard halo brightness matching that pendant's exact independent flicker. */
 const HALO_FLICKER = /* wgsl */ `
@@ -726,10 +728,10 @@ fn nt_haloFlicker(key: vec3f, misc: vec4f) -> f32 {
   return misc.y * nt_lampFlicker(key, misc.x, misc.zw);
 }
 `;
-export const haloFlickerFn = wgslFn(HALO_FLICKER, [helpers]);
+export const haloFlickerFn = trainShader(HALO_FLICKER, [helpers]);
 
 /** the WGSL as written (for checking it outside a browser) */
-export const WGSL = { HELPERS, SURFACE, VOLUME, GROUND, GROUND_SHADOW, SKY, SHADE_EMIT, HALO_FLICKER };
+export const WGSL = { HELPERS, BOOK_LIGHT, SURFACE, VOLUME, GROUND, GROUND_SHADOW, SKY, SHADE_EMIT, HALO_FLICKER };
 
 /** wgslFn's calls take one object of inputs; this keeps the call sites readable */
 export type NodeCall = (args: Record<string, unknown>) => ReturnType<typeof vec3>;
